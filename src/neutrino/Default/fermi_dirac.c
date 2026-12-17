@@ -266,6 +266,8 @@ double neutrino_seed_to_fermi_dirac(uint64_t seed) {
   /* Use the hash table to find an enclosing interval */
   const int tablen = anyrng.tablelen;
   int index, interval;
+  /* Clamp both ends of each hash-table index to [0, tablen - 1] (extreme u can
+   * evaluate negative indices). */
   if (u < 0.025) {
     index = (int)((optimized_log10f(u) + 14.5229) / 12.9208 * tablen);
     if (index < 0)
@@ -322,7 +324,8 @@ void neutrino_seed_to_direction(uint64_t seed, double n[3]) {
     u[i] = ((double)N + 0.5) / ((double)UINT64_MAX + 1);
   }
 
-  /* Map uniformly onto the unit sphere */
+  /* Map uniformly onto the unit sphere using (cos_theta, phi) so the polar
+   * caps are populated isotropically. */
   const double cos_theta = 2.0 * u[0] - 1.0;
   const double sin_theta = sqrt(fmax(0.0, 1.0 - cos_theta * cos_theta));
   const double phi = 2.0 * M_PI * u[1];

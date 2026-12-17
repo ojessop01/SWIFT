@@ -782,7 +782,9 @@ void cosmology_init_tables(struct cosmology *c) {
                       GSL_INTEG_GAUSS61, space, &result, &abserr);
   c->time_interp_table_max = result;
 
-  /* Integrate the time \int_{0}^{1} dt */
+  /* Integrate the time \int_{0}^{1} dt (1e-10 matches the other table
+   * integrals and avoids GSL roundoff aborts across piecewise-linear
+   * Omega_nu(a) knots). */
   gsl_integration_qag(&F, 0., 1, 0, 1.0e-10, GSL_workspace_size,
                       GSL_INTEG_GAUSS61, space, &result, &abserr);
   c->universe_age_at_present_day = result;
@@ -1397,6 +1399,8 @@ double cosmology_get_neutrino_density(const struct cosmology *c, double a) {
 
   const double log_a = log(a);
 
+  /* Use endpoint-inclusive interpolation (unlike interp_table, which assumes
+   * f(x_min) == 0 and introduces zero-drop discontinuities for Omega_nu). */
   if (log_a < c->log_a_long_begin)
     return c->neutrino_density_early_table[0];
   else if (log_a < c->log_a_long_mid)
@@ -1527,6 +1531,7 @@ void cosmology_print(const struct cosmology *c) {
           c->N_nu, c->N_ur, c->N_eff);
   /* Print neutrino masses and degeneracies */
   if (c->N_nu > 0) {
+    /* Allow up to 16 chars per "%.2e  " entry (+ NUL) to avoid stack overflow. */
     const size_t buf_size = 16 * (size_t)c->N_nu + 1;
     char neutrino_mass_string[buf_size];
     char neutrino_deg_string[buf_size];

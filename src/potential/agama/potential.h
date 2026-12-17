@@ -138,6 +138,8 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
   g->a_grav[0] -= deriv[0] / G_newton;
   g->a_grav[1] -= deriv[1] / G_newton;
   g->a_grav[2] -= deriv[2] / G_newton;
+  /* Divide by G_newton here because SWIFT multiplies accumulated gravity
+   * potentials by G_newton at the end of the force loop. */
   gravity_add_comoving_potential(g, pot / G_newton);
 }
 
@@ -169,6 +171,7 @@ external_gravity_get_potential_energy(
   const double pot =
       agama_evalPotential(potential->agama_potential, xyz, t, deriv, deriv2);
 
+  /* Return physical potential per unit mass directly (no / G_newton). */
   return pot;
 }
 
