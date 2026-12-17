@@ -583,8 +583,11 @@ void mesh_apply_Green_function_mapper(void *map_data, const int num,
         const double total_cor = green_cor * CIC_cor4;
 
         /* Apply to the mesh */
-        const int index =
-            N * (N_half + 1) * (i - slice_offset) + (N_half + 1) * j + k;
+        /* Compute linear Fourier index in size_t to avoid 32-bit int overflow
+         * on large distributed PM meshes. */
+        const size_t index =
+            (size_t)N * (size_t)(N_half + 1) * (size_t)(i - slice_offset) +
+            (size_t)(N_half + 1) * (size_t)j + (size_t)k;
         frho[index][0] *= total_cor;
         frho[index][1] *= total_cor;
       }
@@ -715,7 +718,9 @@ void compute_potential_distributed(struct pm_mesh *mesh, const struct space *s,
    * Note: nalloc is the number of *complex* values.
    */
   double *rho_slice = (double *)fftw_malloc(2 * nalloc * sizeof(double));
-  memset(rho_slice, 0, 2 * nalloc * sizeof(double));
+  if (nalloc > 0 && rho_slice == NULL)
+    error("Error allocating memory for local density mesh slice.");
+  if (nalloc > 0) memset(rho_slice, 0, 2 * nalloc * sizeof(double));
 
   tic = getticks();
 
@@ -733,6 +738,8 @@ void compute_potential_distributed(struct pm_mesh *mesh, const struct space *s,
   /* Allocate storage for the slices of the FFT of the density mesh */
   fftw_complex *frho_slice =
       (fftw_complex *)fftw_malloc(nalloc * sizeof(fftw_complex));
+  if (nalloc > 0 && frho_slice == NULL)
+    error("Error allocating memory for transform of local density mesh slice.");
 
   /* Carry out the MPI Fourier transform. We can save a bit of time
    * if we allow FFTW to transpose the first two dimensions of the output.
@@ -883,7 +890,7 @@ void compute_potential_global(struct pm_mesh *mesh, const struct space *s,
   ticks tic = getticks();
 
   /* Zero everything */
-  bzero(rho, N * N * N * sizeof(double));
+  bzero(rho, (size_t)N * (size_t)N * (size_t)N * sizeof(double));
 
   /* Gather some neutrino constants if using delta-f weighting on the mesh */
   struct neutrino_model nu_model;
@@ -1101,7 +1108,8 @@ void pm_mesh_free(struct pm_mesh *mesh) {
 
   if (!mesh->distributed_mesh && mesh->potential_global) {
     memuse_log_allocation("fftw_mesh.potential", mesh->potential_global, 0, 0);
-    free(mesh->potential_global);
+    /* Free with fftw_free() to match fftw_malloc(). */
+    fftw_free(mesh->potential_global);
     mesh->potential_global = NULL;
   }
 

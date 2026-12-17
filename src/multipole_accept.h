@@ -83,8 +83,13 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2L_accept(
     const struct gravity_tensors *restrict B, const float r2,
     const int use_rebuild_sizes, const int periodic) {
 
-  /* Order of the expansion */
+  /* Cap expansion order at SELF_GRAVITY_MULTIPOLE_ORDER so power[0..p] never
+   * reads out of bounds at orders 0 and 1. */
+#if SELF_GRAVITY_MULTIPOLE_ORDER < 2
+  const int p = SELF_GRAVITY_MULTIPOLE_ORDER;
+#else
   const int p = 2;
+#endif
 
   /* Sizes of the multipoles */
   const float rho_A = use_rebuild_sizes ? A->r_max_rebuild : A->r_max;
@@ -106,12 +111,17 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2L_accept(
   E_BA_term *= 8.f;
   if (rho_A + rho_B > 0.f) {
     E_BA_term *= rho_max;
-    ;
     E_BA_term /= (rho_A + rho_B);
   }
 
   /* Compute r^p = (r^2)^(p/2) */
+#if SELF_GRAVITY_MULTIPOLE_ORDER == 0
+  const float r_to_p = 1.f;
+#elif SELF_GRAVITY_MULTIPOLE_ORDER == 1
+  const float r_to_p = sqrtf(r2);
+#else
   const float r_to_p = integer_powf(r2, (p / 2));
+#endif
 
   float f_MAC_inv;
   if (periodic && props->consider_truncation_in_MAC) {
@@ -139,7 +149,7 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2L_accept(
   if (props->use_advanced_MAC && props->use_gadget_tolerance) {
 
     /* Gadget 4 paper -- eq. 36 */
-    const int power = SELF_GRAVITY_MULTIPOLE_ORDER - 1;
+    const int power = max(0, SELF_GRAVITY_MULTIPOLE_ORDER - 1);
     const float ratio = integer_powf(rho_max / sqrtf(r2), power);
     const int cond_1 = M_max * ratio < eps * min_a_grav * f_MAC_inv;
 
@@ -227,27 +237,46 @@ gravity_M2L_min_accept_distance(
     const float max_mpole_power[SELF_GRAVITY_MULTIPOLE_ORDER + 1],
     const int periodic) {
 
-  /* Order of the expansion */
-  const int p = SELF_GRAVITY_MULTIPOLE_ORDER;
-
-  float E_BA_term = 0.f;
-  for (int n = 0; n <= p; ++n) {
-    E_BA_term +=
-        binomial(p, n) * max_mpole_power[n] * integer_powf(size, p - n);
-  }
-  E_BA_term *= 4.f;
-
   /* Get the basic geometric critical angle */
   const float theta_crit = props->theta_crit;
   const float theta_crit2 = theta_crit * theta_crit;
 
   /* Get the sum of the multipole sizes */
-  const float size_sum = 2. * size;
+  const float size_sum = 2.f * size;
 
   /* Get the relative tolerance */
   const float eps = props->adaptive_tolerance;
 
-  if (props->use_advanced_MAC) {
+  /* Distance obtained by demanding > softening */
+  const float dist_soft =
+      props->use_tree_below_softening ? 0.f : max_softening;
+
+  if (props->use_advanced_MAC && props->use_gadget_tolerance) {
+
+    /* Gadget 4 paper -- eq. 36 (with max_mpole_power[0] == max M_000) */
+    const int power = max(0, SELF_GRAVITY_MULTIPOLE_ORDER - 1);
+    const float dist_adapt = powf(
+        max_mpole_power[0] * integer_powf(size, power) / (eps * min_a_grav),
+        1.f / (power + 2.f));
+
+    return max(dist_adapt, dist_soft);
+
+  } else if (props->use_advanced_MAC && !props->use_gadget_tolerance) {
+
+    /* Match the expansion order used in gravity_M2L_accept */
+#if SELF_GRAVITY_MULTIPOLE_ORDER < 2
+    const int p = SELF_GRAVITY_MULTIPOLE_ORDER;
+#else
+    const int p = 2;
+#endif
+
+    float E_BA_term = 0.f;
+    for (int n = 0; n <= p; ++n) {
+      E_BA_term +=
+          binomial(p, n) * max_mpole_power[n] * integer_powf(size, p - n);
+    }
+    /* Upper bound on 8 * rho_max / (rho_A + rho_B) <= 8 */
+    E_BA_term *= 8.f;
 
     /* Distance obtained by solving for the geometric criterion with theta = 1
      */
@@ -256,20 +285,12 @@ gravity_M2L_min_accept_distance(
     const float dist_adapt =
         powf(E_BA_term / (eps * min_a_grav), 1.f / (p + 2.f));
 
-    /* Distance obtained by demanding > softening */
-    const float dist_soft =
-        props->use_tree_below_softening ? 0.f : max_softening;
-
     return max3(dist_tree, dist_adapt, dist_soft);
 
   } else {
 
     /* Distance obtained by solving for the geometric criterion */
     const float dist_tree = sqrtf(size_sum * size_sum / theta_crit2);
-
-    /* Distance obtained by demanding > softening */
-    const float dist_soft =
-        props->use_tree_below_softening ? 0.f : max_softening;
 
     return max(dist_tree, dist_soft);
   }
@@ -291,8 +312,13 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2P_accept(
     const struct gravity_props *props, const struct gpart *pa,
     const struct gravity_tensors *B, const float r2, const int periodic) {
 
-  /* Order of the expansion */
+  /* Cap expansion order at SELF_GRAVITY_MULTIPOLE_ORDER so power[0..p] never
+   * reads out of bounds at orders 0 and 1. */
+#if SELF_GRAVITY_MULTIPOLE_ORDER < 2
+  const int p = SELF_GRAVITY_MULTIPOLE_ORDER;
+#else
   const int p = 2;
+#endif
 
   /* Sizes of the multipoles */
   const float rho_B = B->r_max;
@@ -309,7 +335,13 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2P_accept(
   const float E_BA_term = 8.f * B->m_pole.power[p];
 
   /* Compute r^p = (r^2)^(p/2) */
+#if SELF_GRAVITY_MULTIPOLE_ORDER == 0
+  const float r_to_p = 1.f;
+#elif SELF_GRAVITY_MULTIPOLE_ORDER == 1
+  const float r_to_p = sqrtf(r2);
+#else
   const float r_to_p = integer_powf(r2, (p / 2));
+#endif
 
   float f_MAC_inv;
   if (periodic && props->consider_truncation_in_MAC) {
