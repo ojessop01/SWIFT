@@ -474,6 +474,8 @@ void swift_ost_select(struct swift_ost_store *ost_infos, const char *filepath,
 
   /* Scan for all OSTs. */
   int rc = swift_ost_scan(dirp, ost_infos);
+  /* Free the strdup() buffer, not dirp: POSIX dirname() may return a pointer
+   * to static storage (e.g. "." when filepath has no '/'). */
   free(filepathc);
 
   /* If does not succeed we do nothing, probably not a lustre mount. */

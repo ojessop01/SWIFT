@@ -852,6 +852,7 @@ void write_output_distributed(struct engine *e,
       error(
           "Snapshot output count (%d) out of range for output list (size %zu)",
           e->snapshot_output_count, output_list->size);
+    /* Index with e->snapshot_output_count (snap_count is still -1 here). */
     snap_count = output_list->snapshot_labels[e->snapshot_output_count];
     number_digits = 0;
   } else if (e->snapshot_invoke_stf) {
@@ -1060,7 +1061,8 @@ void write_output_distributed(struct engine *e,
         message("Disabling further lustre OST checks");
       }
 
-      /* Don't try this again until next launch. */
+      /* Disable on all ranks so rank 0 does not skip MPI_Bcast on the next
+       * snapshot while other ranks block waiting for it. */
       e->snapshot_lustre_OST_checks = 0;
     }
 #else

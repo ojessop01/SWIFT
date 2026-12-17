@@ -726,7 +726,8 @@ void read_ic_serial(char *fileName, const struct unit_system *internal_units,
     /* Close file */
     H5Fclose(h_file);
 
-    /* Convert the dimensions of the box */
+    /* Convert the dimensions of the box on rank 0 while ic_units is valid
+     * (other ranks receive ic_units and dim via MPI_Bcast below). */
     for (int j = 0; j < 3; j++)
       dim[j] *=
           units_conversion_factor(ic_units, internal_units, UNIT_CONV_LENGTH);
