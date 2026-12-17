@@ -2382,7 +2382,8 @@ void fof_find_foreign_links_mapper(void *map_data, int num_elements,
 
   /* Store links in an array local to this thread. */
   size_t local_link_count = 0;
-  size_t local_group_links_size = props->group_links_size / e->nr_threads;
+  size_t local_group_links_size = max(
+      (size_t)1, (size_t)fof_props_default_group_link_size / (size_t)e->nr_threads);
 
   /* Init the local group links buffer. */
   struct fof_mpi *local_group_links = (struct fof_mpi *)swift_calloc(
@@ -3886,9 +3887,10 @@ void fof_assign_group_ids(struct fof_props *props, struct space *s) {
   int *sendcount = (int *)calloc(nr_nodes, sizeof(int));
   int dest = 0;
   for (size_t i = 0; i < nsend; i += 1) {
-    while ((fof_index_send[i].global_root >=
-            props->first_on_node[dest] + props->num_on_node[dest]) ||
-           (props->num_on_node[dest] == 0))
+    while (dest < nr_nodes &&
+           ((fof_index_send[i].global_root >=
+             props->first_on_node[dest] + props->num_on_node[dest]) ||
+            (props->num_on_node[dest] == 0)))
       dest += 1;
     if (dest >= nr_nodes) error("Node index out of range!");
     sendcount[dest] += 1;
@@ -4082,15 +4084,13 @@ void fof_compute_group_props(struct fof_props *props,
 
   if (dump_debug_results && engine_rank == 0) {
 
-    char output_file_name[PARSER_MAX_LINE_SIZE];
-    snprintf(output_file_name, PARSER_MAX_LINE_SIZE, "%s", props->base_name);
-
+    char output_file_name[PARSER_MAX_LINE_SIZE + 16];
 #ifdef WITH_MPI
-    snprintf(output_file_name + strlen(output_file_name), FILENAME_BUFFER_SIZE,
-             "_mpi.dat");
+    snprintf(output_file_name, sizeof(output_file_name), "%s_mpi.dat",
+             props->base_name);
 #else
-    snprintf(output_file_name + strlen(output_file_name), FILENAME_BUFFER_SIZE,
-             ".dat");
+    snprintf(output_file_name, sizeof(output_file_name), "%s.dat",
+             props->base_name);
 #endif
     fof_dump_group_data(props, s->e->nodeID, s->e->nr_nodes, output_file_name,
                         s, num_groups);
@@ -4126,6 +4126,7 @@ void fof_free_arrays(struct fof_props *props) {
   swift_free("fof_has_black_hole", props->has_black_hole);
   swift_free("fof_distance", props->distance_to_link);
   swift_free("fof_group_size", props->group_size);
+  props->high_group_sizes = NULL;
   props->group_mass = NULL;
   props->final_group_size = NULL;
   props->final_group_index = NULL;
@@ -4136,6 +4137,7 @@ void fof_free_arrays(struct fof_props *props) {
   props->group_star_formation_rate = NULL;
   props->id_gas_particle_to_convert = NULL;
   props->has_black_hole = NULL;
+  props->distance_to_link = NULL;
   props->group_size = NULL;
 
 #ifdef WITH_MPI
@@ -4153,12 +4155,21 @@ void fof_struct_dump(const struct fof_props *props, FILE *stream) {
   temp.group_link_count = 0;
   temp.group_links_size = 0;
   temp.group_index = NULL;
+  temp.distance_to_link = NULL;
   temp.group_size = NULL;
-  temp.group_mass = NULL;
+  temp.high_group_sizes = NULL;
   temp.final_group_size = NULL;
+  temp.final_group_index = NULL;
+  temp.group_mass = NULL;
+  temp.group_gas_mass = NULL;
+  temp.group_stellar_mass = NULL;
+  temp.group_star_formation_rate = NULL;
+  temp.has_black_hole = NULL;
   temp.group_centre_of_mass = NULL;
   temp.group_radii = NULL;
   temp.id_gas_particle_to_convert = NULL;
+  temp.num_on_node = NULL;
+  temp.first_on_node = NULL;
   temp.group_links = NULL;
 
   restart_write_blocks((void *)&temp, sizeof(struct fof_props), 1, stream,

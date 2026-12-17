@@ -237,27 +237,28 @@ struct vr_return_data InvokeVelociraptor(
 struct velociraptor_copy_data {
   const struct engine *e;
   struct swift_vel_part *swift_parts;
+  const size_t *valid_gpart_indices;
 };
 
 /**
- * @brief Mapper function to conver the #gpart into VELOCIraptor Particles.
+ * @brief Mapper function to convert the #gpart into VELOCIraptor Particles.
  *
- * @param map_data The array of #gpart.
- * @param nr_gparts The number of #gpart.
+ * @param map_data Array of valid #gpart indices in s->gparts.
+ * @param nr_gparts The number of valid #gpart in this chunk.
  * @param extra_data Pointer to the #engine and to the array to fill.
  */
 void velociraptor_convert_particles_mapper(void *map_data, int nr_gparts,
                                            void *extra_data) {
 
   /* Unpack the data */
-  struct gpart *restrict gparts = (struct gpart *)map_data;
+  const size_t *restrict indices = (const size_t *)map_data;
   struct velociraptor_copy_data *data =
       (struct velociraptor_copy_data *)extra_data;
   const struct engine *e = data->e;
   const struct space *s = e->s;
+  const struct gpart *restrict gparts = s->gparts;
   struct swift_vel_part *swift_parts =
-      data->swift_parts + (ptrdiff_t)(gparts - s->gparts);
-  const ptrdiff_t index_offset = gparts - s->gparts;
+      data->swift_parts + (ptrdiff_t)(indices - data->valid_gpart_indices);
 
   /* Handle on the other particle types */
   const struct part *parts = s->parts;
@@ -282,15 +283,18 @@ void velociraptor_convert_particles_mapper(void *map_data, int nr_gparts,
    */
   for (int i = 0; i < nr_gparts; i++) {
 
+    const size_t gidx = indices[i];
+    const struct gpart *gp = &gparts[gidx];
+
 #ifndef HAVE_VELOCIRAPTOR_WITH_NOMASS
-    swift_parts[i].mass = gravity_get_mass(&gparts[i]);
+    swift_parts[i].mass = gravity_get_mass(gp);
 #endif
 
-    swift_parts[i].potential = gravity_get_comoving_potential(&gparts[i]);
+    swift_parts[i].potential = gravity_get_comoving_potential(gp);
 
-    swift_parts[i].type = gparts[i].type;
+    swift_parts[i].type = gp->type;
 
-    swift_parts[i].index = i + index_offset;
+    swift_parts[i].index = (int)gidx;
 #ifdef WITH_MPI
     swift_parts[i].task = e->nodeID;
 #else
@@ -299,36 +303,36 @@ void velociraptor_convert_particles_mapper(void *map_data, int nr_gparts,
 
     /* Set gas particle IDs from their hydro counterparts and set internal
      * energies. */
-    switch (gparts[i].type) {
+    switch (gp->type) {
 
       case swift_type_gas: {
-        const struct part *p = &parts[-gparts[i].id_or_neg_offset];
-        const struct xpart *xp = &xparts[-gparts[i].id_or_neg_offset];
+        const struct part *p = &parts[-gp->id_or_neg_offset];
+        const struct xpart *xp = &xparts[-gp->id_or_neg_offset];
 
         convert_part_pos(e, p, xp, swift_parts[i].x);
         convert_part_vel(e, p, xp, swift_parts[i].v);
-        swift_parts[i].id = parts[-gparts[i].id_or_neg_offset].id;
+        swift_parts[i].id = p->id;
         swift_parts[i].u = hydro_get_drifted_physical_internal_energy(p, cosmo);
         swift_parts[i].T = cooling_get_temperature(phys_const, hydro_props, us,
                                                    cosmo, cool_func, p, xp);
       } break;
 
       case swift_type_stars: {
-        const struct spart *sp = &sparts[-gparts[i].id_or_neg_offset];
+        const struct spart *sp = &sparts[-gp->id_or_neg_offset];
 
         convert_spart_pos(e, sp, swift_parts[i].x);
         convert_spart_vel(e, sp, swift_parts[i].v);
-        swift_parts[i].id = sparts[-gparts[i].id_or_neg_offset].id;
+        swift_parts[i].id = sp->id;
         swift_parts[i].u = 0.f;
         swift_parts[i].T = 0.f;
       } break;
 
       case swift_type_black_hole: {
-        const struct bpart *bp = &bparts[-gparts[i].id_or_neg_offset];
+        const struct bpart *bp = &bparts[-gp->id_or_neg_offset];
 
         convert_bpart_pos(e, bp, swift_parts[i].x);
         convert_bpart_vel(e, bp, swift_parts[i].v);
-        swift_parts[i].id = bparts[-gparts[i].id_or_neg_offset].id;
+        swift_parts[i].id = bp->id;
         swift_parts[i].u = 0.f;
         swift_parts[i].T = 0.f;
       } break;
@@ -337,9 +341,9 @@ void velociraptor_convert_particles_mapper(void *map_data, int nr_gparts,
       case swift_type_dark_matter_background:
       case swift_type_neutrino:
 
-        convert_gpart_pos(e, &(gparts[i]), swift_parts[i].x);
-        convert_gpart_vel(e, &(gparts[i]), swift_parts[i].v);
-        swift_parts[i].id = gparts[i].id_or_neg_offset;
+        convert_gpart_pos(e, gp, swift_parts[i].x);
+        convert_gpart_vel(e, gp, swift_parts[i].v);
+        swift_parts[i].id = gp->id_or_neg_offset;
         swift_parts[i].u = 0.f;
         swift_parts[i].T = 0.f;
         break;
@@ -387,7 +391,7 @@ void velociraptor_init(struct engine *e) {
   unit_info.hubbleunit = e->cosmology->H0 / e->cosmology->h;
 
   /* Gather some information about the simulation */
-  struct siminfo sim_info;
+  struct siminfo sim_info = {0};
 
   /* Are we running with cosmology? */
   if (e->policy & engine_policy_cosmology) {
@@ -504,8 +508,8 @@ void write_orphan_particle_array(hid_t h_file, const char *name,
   io_write_attribute_f(dset_id, "a-scale exponent",
                        props.scale_factor_exponent);
   io_write_attribute_s(dset_id, "Expression for physical CGS units", buffer);
-  io_write_attribute_b(h_data, "Value stored as physical", props.is_physical);
-  io_write_attribute_b(h_data, "Property can be converted to comoving",
+  io_write_attribute_b(dset_id, "Value stored as physical", props.is_physical);
+  io_write_attribute_b(dset_id, "Property can be converted to comoving",
                        props.is_convertible_to_comoving);
 
   /* Write data, if there is any */
@@ -636,13 +640,18 @@ void velociraptor_dump_orphan_particles(struct engine *e,
     h_file =
         H5Fcreate(orphansFileName, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
     if (h_file < 0) error("Failed to open file for orphan particles.");
-    io_write_meta_data(h_file, e, internal_units, snapshot_units);
+    io_write_meta_data(h_file, e, internal_units, snapshot_units, /*fof=*/0);
     hid_t h_grp =
         H5Gcreate(h_file, "Header", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
     io_write_attribute(h_grp, "NumFilesPerSnapshot", INT, &num_files, 1);
     H5Gclose(h_grp);
     H5Fclose(h_file);
   }
+
+#if defined(HAVE_PARALLEL_HDF5) && defined(WITH_MPI)
+  /* Wait for rank 0 to finish creating the file before collective open */
+  MPI_Barrier(MPI_COMM_WORLD);
+#endif
 
   /* Reopen the output file in MPI mode if necessary */
   hid_t fapl_id = H5Pcreate(H5P_FILE_ACCESS);
@@ -687,7 +696,7 @@ void velociraptor_dump_orphan_particles(struct engine *e,
       const double factor = units_conversion_factor(
           internal_units, snapshot_units, list[i].units);
       if (factor != 1.0) {
-        for (size_t j = 0; j < 3 * nr_gparts; j += 1) pos[j] *= factor;
+        for (size_t j = 0; j < 3 * nr_flagged; j += 1) pos[j] *= factor;
       }
       /* Write out the coordinates */
       write_orphan_particle_array(h_grp, list[i].name, pos, H5T_NATIVE_DOUBLE,
@@ -698,7 +707,7 @@ void velociraptor_dump_orphan_particles(struct engine *e,
       const double factor = units_conversion_factor(
           internal_units, snapshot_units, list[i].units);
       if (factor != 1.0) {
-        for (size_t j = 0; j < 3 * nr_gparts; j += 1) vel[j] *= factor;
+        for (size_t j = 0; j < 3 * nr_flagged; j += 1) vel[j] *= factor;
       }
       /* Write out the velocities */
       write_orphan_particle_array(h_grp, list[i].name, vel, H5T_NATIVE_FLOAT, 2,
@@ -736,8 +745,6 @@ void velociraptor_invoke(struct engine *e, const int linked_with_snap) {
   /* Handle on the particles */
   const struct space *s = e->s;
   const size_t nr_gparts = s->nr_gparts;
-  const size_t nr_parts = s->nr_parts;
-  const size_t nr_sparts = s->nr_sparts;
   const int nr_cells = s->nr_cells;
   const struct cell *cells_top = s->cells_top;
 
@@ -779,7 +786,14 @@ void velociraptor_invoke(struct engine *e, const int linked_with_snap) {
   }
 
   /* Update the simulation information */
-  struct siminfo sim_info;
+  struct siminfo sim_info = {0};
+
+  /* Tell VELOCIraptor what we have in the simulation */
+  sim_info.idarkmatter = (e->total_nr_gparts - e->total_nr_parts > 0);
+  sim_info.igas = (e->policy & engine_policy_hydro) != 0;
+  sim_info.istar = (e->policy & engine_policy_stars) != 0;
+  sim_info.ibh = (e->policy & engine_policy_black_holes) != 0;
+  sim_info.iother = 0;
 
   /* Period of the box (Note we assume a cubic box!) */
   if (e->s->periodic) {
@@ -855,6 +869,10 @@ void velociraptor_invoke(struct engine *e, const int linked_with_snap) {
       break;
     }
   }
+#ifdef WITH_MPI
+  /* All-reduce in case a rank has zero valid particles */
+  MPI_Allreduce(MPI_IN_PLACE, &DM_mass, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+#endif
   sim_info.mass_uniform_box = DM_mass;
 #endif
 
@@ -926,11 +944,31 @@ void velociraptor_invoke(struct engine *e, const int linked_with_snap) {
     message("VR Collecting top-level cell info took %.3f %s.",
             clocks_from_ticks(getticks() - tic), clocks_getunit());
 
+  /* Filter out inhibited and not-yet-created gparts */
+  size_t nr_valid_gparts = 0;
+  size_t nr_valid_parts = 0;
+  size_t nr_valid_sparts = 0;
+  size_t *valid_gpart_indices = NULL;
+  if (nr_gparts > 0) {
+    if (swift_memalign("VR.valid_indices", (void **)&valid_gpart_indices,
+                       SWIFT_STRUCT_ALIGNMENT,
+                       nr_gparts * sizeof(size_t)) != 0)
+      error("Failed to allocate valid gpart index array for VELOCIraptor.");
+    for (size_t i = 0; i < nr_gparts; i++) {
+      if (s->gparts[i].time_bin >= time_bin_inhibited) continue;
+      valid_gpart_indices[nr_valid_gparts++] = i;
+      if (s->gparts[i].type == swift_type_gas)
+        nr_valid_parts++;
+      else if (s->gparts[i].type == swift_type_stars)
+        nr_valid_sparts++;
+    }
+  }
+
   /* Mention the number of particles being sent */
   if (e->verbose)
     message(
         "VELOCIraptor conf: MPI rank %d sending %zu gparts to VELOCIraptor.",
-        engine_rank, nr_gparts);
+        engine_rank, nr_valid_gparts);
 
   /* Generate directory name for this output - start with snapshot directory, if
    * specified */
@@ -979,13 +1017,18 @@ void velociraptor_invoke(struct engine *e, const int linked_with_snap) {
    * VELOCIraptor. */
   struct swift_vel_part *swift_parts = NULL;
   if (swift_memalign("VR.parts", (void **)&swift_parts, part_align,
-                     nr_gparts * sizeof(struct swift_vel_part)) != 0)
+                     nr_valid_gparts * sizeof(struct swift_vel_part)) != 0)
     error("Failed to allocate array of particles for VELOCIraptor.");
 
-  struct velociraptor_copy_data copy_data = {e, swift_parts};
-  threadpool_map(&e->threadpool, velociraptor_convert_particles_mapper,
-                 s->gparts, nr_gparts, sizeof(struct gpart),
-                 threadpool_auto_chunk_size, &copy_data);
+  if (nr_valid_gparts > 0) {
+    struct velociraptor_copy_data copy_data = {e, swift_parts,
+                                               valid_gpart_indices};
+    threadpool_map(&e->threadpool, velociraptor_convert_particles_mapper,
+                   valid_gpart_indices, nr_valid_gparts, sizeof(size_t),
+                   threadpool_auto_chunk_size, &copy_data);
+  }
+  if (valid_gpart_indices != NULL)
+    swift_free("VR.valid_indices", valid_gpart_indices);
 
   /* Report timing */
   if (e->verbose)
@@ -1010,9 +1053,9 @@ void velociraptor_invoke(struct engine *e, const int linked_with_snap) {
 
   /* Call VELOCIraptor. */
   struct vr_return_data return_data = InvokeVelociraptor(
-      e->stf_output_count, outputFileName, cosmo_info, sim_info, nr_gparts,
-      nr_parts, nr_sparts, swift_parts, cell_node_ids, e->nr_threads,
-      linked_with_snap, return_most_bound);
+      e->stf_output_count, outputFileName, cosmo_info, sim_info,
+      nr_valid_gparts, nr_valid_parts, nr_valid_sparts, swift_parts,
+      cell_node_ids, e->nr_threads, linked_with_snap, return_most_bound);
 
   /* Unpack returned data */
   int num_gparts_in_groups = return_data.num_gparts_in_groups;

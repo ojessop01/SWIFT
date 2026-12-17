@@ -209,13 +209,16 @@ lightcone_check_particle_crosses(
          f = (r_start - R_start) / (R_end - R_start - r_end + r_start)
 
       */
-      const double f = (sqrt(r2_start) - comoving_dist_start) /
-                       (comoving_dist_end - comoving_dist_start - sqrt(r2_end) +
-                        sqrt(r2_start));
+      const double r_start = sqrt(r2_start);
+      const double r_end = sqrt(r2_end);
+      const double denom =
+          comoving_dist_end - comoving_dist_start - r_end + r_start;
+      const double f =
+          (denom == 0.0) ? 0.0 : (r_start - comoving_dist_start) / denom;
 
-      /* f should always be in the range 0-1 */
+      /* f should always be in the range 0-1 (negated test also catches NaN) */
       const double eps = 1.0e-5;
-      if ((f < 0.0 - eps) || (f > 1.0 + eps))
+      if (!(f >= 0.0 - eps && f <= 1.0 + eps))
         error("Particle interpolated outside time step!");
 
       /* Compute position at crossing */

@@ -146,10 +146,6 @@ void stats_collect_part_mapper(void *map_data, int nr_parts, void *extra_data) {
   const struct phys_const *phys_const = e->physical_constants;
   const struct cosmology *cosmo = e->cosmology;
 
-  /* Some constants from cosmology */
-  const float a_inv = cosmo->a_inv;
-  const float a_inv2 = a_inv * a_inv;
-
   /* Local accumulator */
   struct statistics stats;
   stats_init(&stats);
@@ -230,8 +226,9 @@ void stats_collect_part_mapper(void *map_data, int nr_parts, void *extra_data) {
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
     /* Collect energies. */
-    stats.E_kin += 0.5f * m * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) *
-                   a_inv2; /* 1/2 m a^2 \dot{r}^2 */
+    stats.E_kin += 0.5f * m *
+                   (v[0] * v[0] + v[1] * v[1] +
+                    v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
     stats.E_int += m * u_inter;
     stats.E_rad += cooling_get_radiated_energy(xp);
     if (gp != NULL && with_self_grav)
@@ -284,10 +281,6 @@ void stats_collect_spart_mapper(void *map_data, int nr_sparts,
   const struct phys_const *phys_const = e->physical_constants;
   const struct cosmology *cosmo = e->cosmology;
 
-  /* Some constants from cosmology */
-  const float a_inv = cosmo->a_inv;
-  const float a_inv2 = a_inv * a_inv;
-
   /* Local accumulator */
   struct statistics stats;
   stats_init(&stats);
@@ -334,8 +327,9 @@ void stats_collect_spart_mapper(void *map_data, int nr_sparts,
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
     /* Collect energies. */
-    stats.E_kin += 0.5f * m * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) *
-                   a_inv2; /* 1/2 m a^2 \dot{r}^2 */
+    stats.E_kin += 0.5f * m *
+                   (v[0] * v[0] + v[1] * v[1] +
+                    v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
     if (gp != NULL && with_self_grav)
       stats.E_pot_self += 0.5f * m * gravity_get_physical_potential(gp, cosmo);
     if (gp != NULL && with_ext_grav)
@@ -372,10 +366,6 @@ void stats_collect_sink_mapper(void *map_data, int nr_sinks, void *extra_data) {
   const struct phys_const *phys_const = e->physical_constants;
   const struct cosmology *cosmo = e->cosmology;
 
-  /* Some constants from cosmology */
-  const float a_inv = cosmo->a_inv;
-  const float a_inv2 = a_inv * a_inv;
-
   /* Local accumulator */
   struct statistics stats;
   stats_init(&stats);
@@ -401,7 +391,7 @@ void stats_collect_sink_mapper(void *map_data, int nr_sinks, void *extra_data) {
     const float m = sp->mass;
 
     /* Collect mass */
-    stats.star_mass += m;
+    stats.sink_mass += m;
 
     /* Collect centre of mass */
     stats.centre_of_mass[0] += m * x[0];
@@ -419,8 +409,9 @@ void stats_collect_sink_mapper(void *map_data, int nr_sinks, void *extra_data) {
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
     /* Collect energies. */
-    stats.E_kin += 0.5f * m * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) *
-                   a_inv2; /* 1/2 m a^2 \dot{r}^2 */
+    stats.E_kin += 0.5f * m *
+                   (v[0] * v[0] + v[1] * v[1] +
+                    v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
     if (gp != NULL && with_self_grav)
       stats.E_pot_self += 0.5f * m * gravity_get_physical_potential(gp, cosmo);
     if (gp != NULL && with_ext_grav)
@@ -457,10 +448,6 @@ void stats_collect_bpart_mapper(void *map_data, int nr_bparts,
   const struct external_potential *potential = e->external_potential;
   const struct phys_const *phys_const = e->physical_constants;
   const struct cosmology *cosmo = e->cosmology;
-
-  /* Some constants from cosmology */
-  const float a_inv = cosmo->a_inv;
-  const float a_inv2 = a_inv * a_inv;
 
   /* Local accumulator */
   struct statistics stats;
@@ -511,8 +498,9 @@ void stats_collect_bpart_mapper(void *map_data, int nr_bparts,
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
     /* Collect energies. */
-    stats.E_kin += 0.5f * m * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) *
-                   a_inv2; /* 1/2 m a^2 \dot{r}^2 */
+    stats.E_kin += 0.5f * m *
+                   (v[0] * v[0] + v[1] * v[1] +
+                    v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
     if (gp != NULL && with_self_grav)
       stats.E_pot_self += 0.5f * m * gravity_get_physical_potential(gp, cosmo);
     if (gp != NULL && with_ext_grav)
@@ -558,10 +546,6 @@ void stats_collect_gpart_mapper(void *map_data, int nr_gparts,
   const struct external_potential *potential = e->external_potential;
   const struct phys_const *phys_const = e->physical_constants;
   const struct cosmology *cosmo = e->cosmology;
-
-  /* Some constants from cosmology */
-  const float a_inv = cosmo->a_inv;
-  const float a_inv2 = a_inv * a_inv;
 
   /* Local accumulator */
   struct statistics stats;
@@ -611,8 +595,9 @@ void stats_collect_gpart_mapper(void *map_data, int nr_gparts,
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
     /* Collect energies. */
-    stats.E_kin += 0.5f * m * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) *
-                   a_inv2; /* 1/2 m a^2 \dot{r}^2 */
+    stats.E_kin += 0.5f * m *
+                   (v[0] * v[0] + v[1] * v[1] +
+                    v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
     if (with_self_grav)
       stats.E_pot_self += 0.5f * m * gravity_get_physical_potential(gp, cosmo);
     if (with_ext_grav)
@@ -953,7 +938,7 @@ MPI_Op statistics_mpi_reduce_op;
 void stats_add_mpi(void *in, void *inout, int *len, MPI_Datatype *datatype) {
 
   for (int i = 0; i < *len; ++i)
-    stats_add(&((struct statistics *)inout)[0],
+    stats_add(&((struct statistics *)inout)[i],
               &((const struct statistics *)in)[i]);
 }
 
