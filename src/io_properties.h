@@ -124,7 +124,7 @@ struct io_props {
   enum unit_conversion_factor units;
 
   /* Default value to apply for optional fields when not found in the ICs */
-  float default_value;
+  double default_value;
 
   /* Scale-factor exponent to apply for unit conversion to physical */
   float scale_factor_exponent;
@@ -680,7 +680,7 @@ INLINE static struct io_props io_make_output_field_convert_bpart_(
       desc, /*physical=*/0, /*convertible_to_physical=*/1)
 
 #define io_make_comoving_output_field_convert_sink(                           \
-    name, type, dim, units, a_exponent, ink, convert, desc)                   \
+    name, type, dim, units, a_exponent, sink, convert, desc)                  \
   io_make_output_field_convert_sink(name, type, dim, units, a_exponent, sink, \
                                     convert, desc)
 

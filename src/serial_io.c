@@ -126,6 +126,17 @@ void read_array_serial(hid_t grp, const struct io_props props, size_t N,
   const hid_t h_data = H5Dopen(grp, props.name, H5P_DEFAULT);
   if (h_data < 0) error("Error while opening data space '%s'.", props.name);
 
+  /* Verify on-disk dataset extent matches expected element count */
+  const hsize_t expected_elements =
+      (hsize_t)N_total * (hsize_t)props.dimension;
+  const hsize_t disk_elements = io_get_number_element_in_dataset(h_data);
+  if (disk_elements != expected_elements)
+    error(
+        "Dataset '%s' has %llu elements on disk, expected %llu (N_total=%lld, "
+        "dim=%d).",
+        props.name, (unsigned long long)disk_elements,
+        (unsigned long long)expected_elements, N_total, props.dimension);
+
   /* Allocate temporary buffer */
   void *temp = malloc(num_elements * typeSize);
   if (temp == NULL) error("Unable to allocate memory for temporary buffer");
@@ -586,6 +597,7 @@ void read_ic_serial(char *fileName, const struct unit_system *internal_units,
   size_t Ndm_neutrino = 0;
   struct unit_system *ic_units =
       (struct unit_system *)malloc(sizeof(struct unit_system));
+  if (ic_units == NULL) error("Unable to allocate memory for IC unit system");
 
   /* Initialise counters */
   *Ngas = 0, *Ngparts = 0, *Ngparts_background = 0, *Nstars = 0,
@@ -632,13 +644,15 @@ void read_ic_serial(char *fileName, const struct unit_system *internal_units,
           num_files);
 
     /* Read the relevant information and print status */
-    int flag_entropy_temp[swift_type_count];
-    io_read_attribute(h_grp, "Flag_Entropy_ICs", INT, flag_entropy_temp);
+    int flag_entropy_temp[swift_type_count] = {0};
+    io_read_attribute_max(h_grp, "Flag_Entropy_ICs", INT, flag_entropy_temp,
+                          swift_type_count);
     *flag_entropy = flag_entropy_temp[0];
-    io_read_attribute(h_grp, "BoxSize", DOUBLE, boxSize);
-    io_read_attribute(h_grp, "NumPart_Total", LONGLONG, numParticles);
-    io_read_attribute(h_grp, "NumPart_Total_HighWord", LONGLONG,
-                      numParticles_highWord);
+    io_read_attribute_max(h_grp, "BoxSize", DOUBLE, boxSize, 3);
+    io_read_attribute_max(h_grp, "NumPart_Total", LONGLONG, numParticles,
+                          swift_type_count);
+    io_read_attribute_max(h_grp, "NumPart_Total_HighWord", LONGLONG,
+                          numParticles_highWord, swift_type_count);
 
     /* Check that the user is not doing something silly when they e.g. restart
      * from a snapshot by asserting that the current scale-factor (from
@@ -676,7 +690,6 @@ void read_ic_serial(char *fileName, const struct unit_system *internal_units,
     H5Gclose(h_grp);
 
     /* Read the unit system used in the ICs */
-    if (ic_units == NULL) error("Unable to allocate memory for IC unit system");
     io_read_unit_system(h_file, ic_units, internal_units, mpi_rank);
 
     if (units_are_equal(ic_units, internal_units)) {
@@ -712,12 +725,12 @@ void read_ic_serial(char *fileName, const struct unit_system *internal_units,
 
     /* Close file */
     H5Fclose(h_file);
-  }
 
-  /* Convert the dimensions of the box */
-  for (int j = 0; j < 3; j++)
-    dim[j] *=
-        units_conversion_factor(ic_units, internal_units, UNIT_CONV_LENGTH);
+    /* Convert the dimensions of the box */
+    for (int j = 0; j < 3; j++)
+      dim[j] *=
+          units_conversion_factor(ic_units, internal_units, UNIT_CONV_LENGTH);
+  }
 
   /* Now need to broadcast that information to all ranks. */
   MPI_Bcast(flag_entropy, 1, MPI_INT, 0, comm);
@@ -1065,8 +1078,11 @@ void write_output_serial(struct engine *e,
       e->stf_output_count, e->snapshot_output_count, e->snapshot_subdir,
       snapshot_subdir_name, e->snapshot_base_name, snapshot_base_name);
 
-  /* Create the directory */
-  if (mpi_rank == 0) safe_checkdir(snapshot_subdir_name, /*create=*/1);
+  /* Create the directories */
+  if (mpi_rank == 0) {
+    io_make_snapshot_subdir(snapshot_subdir_name);
+    io_make_snapshot_subdir(e->snapshot_subdir);
+  }
 
   /* Do we want to sub-sample any of the arrays */
   int subsample[swift_type_count];

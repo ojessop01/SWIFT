@@ -123,6 +123,14 @@ void read_array_single(hid_t h_grp, const struct io_props props, size_t N,
   const hid_t h_data = H5Dopen(h_grp, props.name, H5P_DEFAULT);
   if (h_data < 0) error("Error while opening data space '%s'.", props.name);
 
+  /* Verify on-disk dataset extent matches expected element count */
+  const hsize_t disk_elements = io_get_number_element_in_dataset(h_data);
+  if (disk_elements != (hsize_t)num_elements)
+    error(
+        "Dataset '%s' has %llu elements on disk, expected %zu (N=%zu, dim=%d).",
+        props.name, (unsigned long long)disk_elements, num_elements, N,
+        props.dimension);
+
   /* Allocate temporary buffer */
   void *temp = malloc(num_elements * typeSize);
   if (temp == NULL) error("Unable to allocate memory for temporary buffer");
@@ -519,13 +527,15 @@ void read_ic_single(
         num_files);
 
   /* Read the relevant information and print status */
-  int flag_entropy_temp[swift_type_count];
-  io_read_attribute(h_grp, "Flag_Entropy_ICs", INT, flag_entropy_temp);
+  int flag_entropy_temp[swift_type_count] = {0};
+  io_read_attribute_max(h_grp, "Flag_Entropy_ICs", INT, flag_entropy_temp,
+                        swift_type_count);
   *flag_entropy = flag_entropy_temp[0];
-  io_read_attribute(h_grp, "BoxSize", DOUBLE, boxSize);
-  io_read_attribute(h_grp, "NumPart_Total", LONGLONG, numParticles);
-  io_read_attribute(h_grp, "NumPart_Total_HighWord", LONGLONG,
-                    numParticles_highWord);
+  io_read_attribute_max(h_grp, "BoxSize", DOUBLE, boxSize, 3);
+  io_read_attribute_max(h_grp, "NumPart_Total", LONGLONG, numParticles,
+                        swift_type_count);
+  io_read_attribute_max(h_grp, "NumPart_Total_HighWord", LONGLONG,
+                        numParticles_highWord, swift_type_count);
 
   /* Check that the user is not doing something silly when they e.g. restart
    * from a snapshot by asserting that the current scale-factor (from
@@ -898,9 +908,9 @@ void write_output_single(struct engine *e,
       e->stf_output_count, e->snapshot_output_count, e->snapshot_subdir,
       snapshot_subdir_name, e->snapshot_base_name, snapshot_base_name);
 
-  /* Create the directory (if its name is not an empty string)*/
-  if (strnlen(snapshot_subdir_name, FILENAME_BUFFER_SIZE) > 0)
-    safe_checkdir(snapshot_subdir_name, /*create=*/1);
+  /* Create the directories (if their names are not empty strings) */
+  io_make_snapshot_subdir(snapshot_subdir_name);
+  io_make_snapshot_subdir(e->snapshot_subdir);
 
   /* Do we want to sub-sample any of the arrays */
   int subsample[swift_type_count];
@@ -1149,8 +1159,8 @@ void write_output_single(struct engine *e,
     if (!to_write[ptype] || numFields[ptype] == 0) continue;
 
     /* Add the global information for that particle type to the XMF meta-file */
-    xmf_write_groupheader(xmfFile, fileName, /*distributed=*/0,
-                          numParticles[ptype], (enum part_type)ptype);
+    xmf_write_groupheader(xmfFile, fileName, /*distributed=*/0, N_total[ptype],
+                          (enum part_type)ptype);
 
     /* Open the particle group in the file */
     char partTypeGroupName[PARTICLE_GROUP_BUFFER_SIZE];

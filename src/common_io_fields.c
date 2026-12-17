@@ -145,13 +145,33 @@ void io_prepare_output_fields(struct output_options *output_options,
   /* Check for whether we have a `Default` section */
   int have_default = 0;
 
+  /* Verify that the number of sections fits in output_options arrays */
+  if (params->sectionCount > OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES + 1)
+    error(
+        "Too many output selection sections (%d) in '%s' (maximum allowed is "
+        "%d).",
+        params->sectionCount, params->fileName,
+        OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES + 1);
+
   /* Loop over each section, i.e. different class of output */
   for (int section_id = 0; section_id < params->sectionCount; section_id++) {
 
     /* Get the name of current (selection) section, without a trailing colon */
     char section_name[FIELD_BUFFER_SIZE];
-    strcpy(section_name, params->section[section_id].name);
-    section_name[strlen(section_name) - 1] = 0;
+    const size_t raw_sec_len = strlen(params->section[section_id].name);
+    const size_t sec_len =
+        (raw_sec_len > 0 &&
+         params->section[section_id].name[raw_sec_len - 1] == ':')
+            ? raw_sec_len - 1
+            : raw_sec_len;
+    if (sec_len >= FIELD_BUFFER_SIZE)
+      error(
+          "Output selection section name '%s' in '%s' is too long (max %d "
+          "characters).",
+          params->section[section_id].name, params->fileName,
+          FIELD_BUFFER_SIZE - 1);
+    memcpy(section_name, params->section[section_id].name, sec_len);
+    section_name[sec_len] = '\0';
 
     /* Is this the `Default` section? */
     if (strcmp(section_name, select_output_header_default_name) == 0)
@@ -212,34 +232,51 @@ void io_prepare_output_fields(struct output_options *output_options,
             "SelectOutput; see the documentation for changes.");
       }
 
-      /* Skip if the parameter belongs to another output class or is a
-       * 'Standard' parameter */
-      if (strstr(param_name, section_name) == NULL) continue;
-      if (strstr(param_name, ":Standard_") != NULL) continue;
+      /* Skip if the parameter belongs to another output class */
+      if (strncmp(param_name, section_name, sec_len) != 0 ||
+          param_name[sec_len] != ':')
+        continue;
+
+      /* Parameter name within this section (after "section_name:") */
+      const char *param_suffix = param_name + sec_len + 1;
+
+      /* Skip 'Standard' default parameters (already handled above) */
+      if (strncmp(param_suffix, "Standard_", sizeof("Standard_") - 1) == 0)
+        continue;
 
       /* Deal with a possible non-standard snapshot basename */
-      if (strstr(param_name, ":basename") != NULL) {
-        parser_get_param_string(params, param_name, basename);
+      if (strcmp(param_suffix, "basename") == 0) {
+        char basename_buf[PARSER_MAX_LINE_SIZE];
+        parser_get_param_string(params, param_name, basename_buf);
+        if (strlen(basename_buf) >= FILENAME_BUFFER_SIZE)
+          error("Parameter '%s' value '%s' is too long (max %d characters).",
+                param_name, basename_buf, FILENAME_BUFFER_SIZE - 1);
+        strcpy(basename, basename_buf);
         continue;
       }
 
       /* Deal with a possible non-standard snapshot subdir name */
-      if (strstr(param_name, ":subdir") != NULL) {
-        parser_get_param_string(params, param_name, subdir_name);
-        continue;
-      }
-
-      /* Deal with a possible non-standard subsampling option */
-      if (strstr(param_name, ":subsample") != NULL) {
-        parser_get_param_int_array(params, param_name, swift_type_count,
-                                   subsample);
+      if (strcmp(param_suffix, "subdir") == 0) {
+        char subdir_buf[PARSER_MAX_LINE_SIZE];
+        parser_get_param_string(params, param_name, subdir_buf);
+        if (strlen(subdir_buf) >= FILENAME_BUFFER_SIZE)
+          error("Parameter '%s' value '%s' is too long (max %d characters).",
+                param_name, subdir_buf, FILENAME_BUFFER_SIZE - 1);
+        strcpy(subdir_name, subdir_buf);
         continue;
       }
 
       /* Deal with a possible non-standard subsampling fraction */
-      if (strstr(param_name, ":subsample_fraction") != NULL) {
+      if (strcmp(param_suffix, "subsample_fraction") == 0) {
         parser_get_param_float_array(params, param_name, swift_type_count,
                                      subsample_fraction);
+        continue;
+      }
+
+      /* Deal with a possible non-standard subsampling option */
+      if (strcmp(param_suffix, "subsample") == 0) {
+        parser_get_param_int_array(params, param_name, swift_type_count,
+                                   subsample);
         continue;
       }
 
@@ -254,9 +291,9 @@ void io_prepare_output_fields(struct output_options *output_options,
       for (field_id = 0; field_id < ptype_num_fields_total[param_ptype];
            field_id++) {
 
-        sprintf(field_name, "%s:%.*s_%s", section_name, FIELD_BUFFER_SIZE,
-                field_list[param_ptype][field_id].name,
-                part_type_names[param_ptype]);
+        snprintf(field_name, PARSER_MAX_LINE_SIZE, "%s:%.*s_%s", section_name,
+                 FIELD_BUFFER_SIZE, field_list[param_ptype][field_id].name,
+                 part_type_names[param_ptype]);
 
         if (strcmp(param_name, field_name) == 0) break;
       }
@@ -272,7 +309,7 @@ void io_prepare_output_fields(struct output_options *output_options,
             param_name, params->fileName);
 
       /* Perform a correctness check on the _value_ of the parameter */
-      char param_value[FIELD_BUFFER_SIZE];
+      char param_value[PARSER_MAX_LINE_SIZE];
       parser_get_param_string(params, param_name, param_value);
 
       int value_id = 0;
@@ -340,6 +377,12 @@ void io_prepare_output_fields(struct output_options *output_options,
   /* Add field numbers for (possible) implicit `Default` output class */
   if (!have_default) {
     const int default_id = output_options->select_output->sectionCount;
+    if (default_id > OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES)
+      error(
+          "Too many output selection sections (%d) in '%s' without an explicit "
+          "'%s' section (maximum allowed is %d).",
+          default_id, params->fileName, select_output_header_default_name,
+          OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES);
     for (int ptype = 0; ptype < swift_type_count; ptype++) {
       output_options->num_fields_to_write[default_id][ptype] =
           ptype_num_fields_total[ptype];

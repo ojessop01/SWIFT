@@ -213,9 +213,13 @@ void io_write_array(hid_t h_grp, const int n, const int dim, const void *array,
 
   /* Dataset type */
   hid_t h_type = H5Tcopy(io_hdf5_type(type));
+  if (h_type < 0)
+    error("Error while copying datatype for %s %s.", name, array_content);
 
   const hsize_t chunk[2] = {(1024 > n ? n : 1024), dim};
   hid_t h_prop = H5Pcreate(H5P_DATASET_CREATE);
+  if (h_prop < 0)
+    error("Error while creating property list for %s %s.", name, array_content);
   h_err = H5Pset_chunk(h_prop, dim > 1 ? 2 : 1, chunk);
   if (h_err < 0)
     error("Error while setting chunk shapes of %s %s data space.", name,
@@ -570,23 +574,38 @@ void io_write_cell_offsets(hid_t h_grp, const int cdim[3], const double dim[3],
         centres[i * 3 + 2] *= factor;
       }
 
-      /* Convert the particle envelopes */
+      /* Convert the particle envelopes (skip empty cells whose sentinel values
+       * are +/-DBL_MAX to avoid floating-point overflow) */
       for (int i = 0; i < nr_cells; ++i) {
         for (int k = 0; k < 3; ++k) {
-          min_part_pos[i * 3 + k] *= factor;
-          max_part_pos[i * 3 + k] *= factor;
-          min_gpart_pos[i * 3 + k] *= factor;
-          max_gpart_pos[i * 3 + k] *= factor;
-          min_gpart_background_pos[i * 3 + k] *= factor;
-          max_gpart_background_pos[i * 3 + k] *= factor;
-          min_sink_pos[i * 3 + k] *= factor;
-          max_sink_pos[i * 3 + k] *= factor;
-          min_spart_pos[i * 3 + k] *= factor;
-          max_spart_pos[i * 3 + k] *= factor;
-          min_bpart_pos[i * 3 + k] *= factor;
-          max_bpart_pos[i * 3 + k] *= factor;
-          min_nupart_pos[i * 3 + k] *= factor;
-          max_nupart_pos[i * 3 + k] *= factor;
+          if (count_part[i] > 0) {
+            min_part_pos[i * 3 + k] *= factor;
+            max_part_pos[i * 3 + k] *= factor;
+          }
+          if (count_gpart[i] > 0) {
+            min_gpart_pos[i * 3 + k] *= factor;
+            max_gpart_pos[i * 3 + k] *= factor;
+          }
+          if (count_background_gpart[i] > 0) {
+            min_gpart_background_pos[i * 3 + k] *= factor;
+            max_gpart_background_pos[i * 3 + k] *= factor;
+          }
+          if (count_sink[i] > 0) {
+            min_sink_pos[i * 3 + k] *= factor;
+            max_sink_pos[i * 3 + k] *= factor;
+          }
+          if (count_spart[i] > 0) {
+            min_spart_pos[i * 3 + k] *= factor;
+            max_spart_pos[i * 3 + k] *= factor;
+          }
+          if (count_bpart[i] > 0) {
+            min_bpart_pos[i * 3 + k] *= factor;
+            max_bpart_pos[i * 3 + k] *= factor;
+          }
+          if (count_nupart[i] > 0) {
+            min_nupart_pos[i * 3 + k] *= factor;
+            max_nupart_pos[i * 3 + k] *= factor;
+          }
         }
       }
 
@@ -618,11 +637,13 @@ void io_write_cell_offsets(hid_t h_grp, const int cdim[3], const double dim[3],
     if (h_grp_files < 0) error("Error while creating filess sub-group");
     hid_t h_grp_counts =
         H5Gcreate(h_grp, "Counts", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    if (h_grp_counts < 0) error("Error while creating counts sub-group");
     hid_t h_grp_min_pos =
         H5Gcreate(h_grp, "MinPositions", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    if (h_grp_min_pos < 0) error("Error while creating min_pos sub-group");
     hid_t h_grp_max_pos =
         H5Gcreate(h_grp, "MaxPositions", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-    if (h_grp_counts < 0) error("Error while creating counts sub-group");
+    if (h_grp_max_pos < 0) error("Error while creating max_pos sub-group");
 
     if (to_write[swift_type_gas] > 0 && num_fields[swift_type_gas] > 0) {
       io_write_array(h_grp_files, nr_cells, /*dim=*/1, files, INT, "PartType0",
