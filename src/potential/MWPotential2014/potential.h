@@ -232,7 +232,7 @@ __attribute__((always_inline)) INLINE static float external_gravity_timestep(
 
     float a = sqrtf(ax * ax + ay * ay + az * az);
 
-    time_step = min(time_step, potential->df_timestep_mult * v / a);
+    if (a > 0.f) time_step = min(time_step, potential->df_timestep_mult * v / a);
   }
 
   return max(time_step, potential->mintime);
@@ -337,8 +337,7 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
   const float f1 = sqrtf(potential->Zdisk * potential->Zdisk + dz * dz);
   const float f2 = potential->Rdisk + f1;
   const float f3 = powf(R2 + f2 * f2, -1.5f);
-  const float mn_term = potential->Rdisk + sqrtf(potential->Zdisk + dz * dz);
-  const float pot_mn = -potential->Mdisk / sqrtf(R2 + mn_term * mn_term);
+  const float pot_mn = -potential->Mdisk / sqrtf(R2 + f2 * f2);
 
   g->a_grav[0] -= potential->f[1] * potential->Mdisk * f3 * dx;
   g->a_grav[1] -= potential->f[1] * potential->Mdisk * f3 * dy;
@@ -375,48 +374,50 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
 
     const float v = sqrtf(vx * vx + vy * vy + vz * vz);
 
-    /* Compute the velocity dispertion as a function of the radius r, using
-     * using a high order polynomial interpolation.
-     */
-    double sigma = 0;
-    for (int i = 0; i < potential_MW2014_num_coefficients; i++)
-      sigma +=
-          potential
-              ->df_polyfit_coeffs[potential_MW2014_num_coefficients - 1 - i] *
-          integer_pow(r, i);
+    if (v > 0.f) {
+      /* Compute the velocity dispertion as a function of the radius r, using
+       * using a high order polynomial interpolation.
+       */
+      double sigma = 0;
+      for (int i = 0; i < potential_MW2014_num_coefficients; i++)
+        sigma +=
+            potential
+                ->df_polyfit_coeffs[potential_MW2014_num_coefficients - 1 - i] *
+            integer_pow(r, i);
 
-    /* Prevent the velocity dispersion to be zero */
-    sigma = fmax(potential->df_sigma_floor, sigma);
+      /* Prevent the velocity dispersion to be zero */
+      sigma = fmax(potential->df_sigma_floor, sigma);
 
-    /* Compute the chi parameter */
-    double X = v / (sqrt(2) * sigma);
-    double amp1 = erf(X) - ((2 * X / sqrtpi) * exp(-X * X));
+      /* Compute the chi parameter */
+      double X = v / (sqrt(2) * sigma);
+      double amp1 = erf(X) - ((2 * X / sqrtpi) * exp(-X * X));
 
-    /* Kill the dynamical friction at the center */
-    amp1 *= max(0, erf((r - potential->df_core_radius) /
-                       potential->df_core_radius / 2.0));
+      /* Kill the dynamical friction at the center */
+      amp1 *= max(0, erf((r - potential->df_core_radius) /
+                         potential->df_core_radius / 2.0));
 
-    /* Compute the density */
-    float density =
-        external_gravity_get_density(dx, dy, dz, time, potential, phys_const);
+      /* Compute the density */
+      float density =
+          external_gravity_get_density(dx, dy, dz, time, potential, phys_const);
 
-    /* Final factor (Binney & Tremaine 2008, eq. 8.7) */
-    float dyn_fric_timescale_inv =
-        -4 * M_PI * integer_pow(phys_const->const_newton_G, 2) /
-        integer_pow(v, 3) * density * potential->df_lnLambda * amp1 *
-        potential->df_satellite_mass;
+      /* Final factor (Binney & Tremaine 2008, eq. 8.7) */
+      float dyn_fric_timescale_inv =
+          -4 * M_PI * integer_pow(phys_const->const_newton_G, 2) /
+          integer_pow(v, 3) * density * potential->df_lnLambda * amp1 *
+          potential->df_satellite_mass;
 
-    /* Sanity check */
-    if (dyn_fric_timescale_inv > 0)
-      error("dyn_fric_timescale_inv is larger than zero (%g %g %g\n) !",
-            dyn_fric_timescale_inv, erf((r - 10) / 20), r);
+      /* Sanity check */
+      if (dyn_fric_timescale_inv > 0)
+        error("dyn_fric_timescale_inv is larger than zero (%g %g %g\n) !",
+              dyn_fric_timescale_inv, erf((r - 10) / 20), r);
 
-    /* Acceleration is per unit of G */
-    dyn_fric_timescale_inv /= phys_const->const_newton_G;
+      /* Acceleration is per unit of G */
+      dyn_fric_timescale_inv /= phys_const->const_newton_G;
 
-    g->a_grav[0] += dyn_fric_timescale_inv * vx;
-    g->a_grav[1] += dyn_fric_timescale_inv * vy;
-    g->a_grav[2] += dyn_fric_timescale_inv * vz;
+      g->a_grav[0] += dyn_fric_timescale_inv * vx;
+      g->a_grav[1] += dyn_fric_timescale_inv * vy;
+      g->a_grav[2] += dyn_fric_timescale_inv * vz;
+    }
   }
 
 #else
@@ -588,7 +589,8 @@ static INLINE void potential_init_backend(
   /* Read all the dynamical friction coefficients */
   for (int i = 0; i < potential_MW2014_num_coefficients; i++) {
     char param_name[128];
-    sprintf(param_name, "MWPotential2014Potential:df_polyfit_coeffs%02d", i);
+    snprintf(param_name, sizeof(param_name),
+             "MWPotential2014Potential:df_polyfit_coeffs%02d", i);
     potential->df_polyfit_coeffs[i] = parser_get_opt_param_double(
         parameter_file, param_name, df_polyfit_coeffs_default[i]);
   }
@@ -611,8 +613,8 @@ static INLINE void potential_init_backend(
 
   /* units conversion for polyfit coefficients */
   for (int i = 0; i < potential_MW2014_num_coefficients; i++)
-    potential->df_polyfit_coeffs[potential_MW2014_num_coefficients - 1 - i] /=
-        integer_pow(kpc, i) * kms;
+    potential->df_polyfit_coeffs[potential_MW2014_num_coefficients - 1 - i] *=
+        kms / integer_pow(kpc, i);
 
   /* Compute rho_c */
   const double rho_c = 3.0 * potential->H * potential->H /

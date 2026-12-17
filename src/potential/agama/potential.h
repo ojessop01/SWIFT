@@ -28,6 +28,7 @@
 /* Some standard headers. */
 #include <float.h>
 #include <math.h>
+#include <string.h>
 #include <unistd.h>
 
 /* Local includes. */
@@ -47,8 +48,8 @@ struct external_potential {
   /* Potential object */
   agama_Potential *agama_potential;
 
-  /* AGAMA potential parameter */
-  char param_string[40];
+  /* AGAMA potential parameter ("file=" + filename) */
+  char param_string[PARSER_MAX_LINE_SIZE + 6];
 
   /*! Position of the point mass */
   double x[3];
@@ -137,7 +138,7 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
   g->a_grav[0] -= deriv[0] / G_newton;
   g->a_grav[1] -= deriv[1] / G_newton;
   g->a_grav[2] -= deriv[2] / G_newton;
-  gravity_add_comoving_potential(g, pot);
+  gravity_add_comoving_potential(g, pot / G_newton);
 }
 
 /**
@@ -154,8 +155,6 @@ external_gravity_get_potential_energy(
     double time, const struct external_potential *potential,
     const struct phys_const *const phys_const, const struct gpart *g) {
 
-  const float G_newton = phys_const->const_newton_G;
-
   double t = 0;
   double deriv[3];
   double deriv2[6];
@@ -168,8 +167,7 @@ external_gravity_get_potential_energy(
 
   /* Compute potential and forces */
   const double pot =
-      agama_evalPotential(potential->agama_potential, xyz, t, deriv, deriv2) /
-      G_newton;
+      agama_evalPotential(potential->agama_potential, xyz, t, deriv, deriv2);
 
   return pot;
 }
@@ -190,7 +188,7 @@ static INLINE void potential_init_backend(
     struct external_potential *potential) {
 
   /* Read in the name of the AGAMA potential file */
-  char agama_potential_filename[32];
+  char agama_potential_filename[PARSER_MAX_LINE_SIZE];
   parser_get_param_string(parameter_file, "AGAMAPotential:filename",
                           agama_potential_filename);
 
@@ -211,6 +209,29 @@ static INLINE void potential_init_backend(
   /* Read the other parameters of the model */
   potential->timestep_mult = parser_get_opt_param_float(
       parameter_file, "AGAMAPotential:timestep_mult", FLT_MAX);
+}
+
+/**
+ * @brief Re-creates the AGAMA potential object after restoring from a restart
+ * file.
+ *
+ * @param potential The restored external potential properties.
+ */
+static INLINE void potential_restore_backend(
+    struct external_potential *potential) {
+
+  potential->agama_potential = NULL;
+
+  /* Nothing to restore if external gravity was not initialized */
+  if (potential->param_string[0] == '\0') return;
+
+  /* Check file exists before recreating the AGAMA potential */
+  if (strncmp(potential->param_string, "file=", 5) == 0 &&
+      access(potential->param_string + 5, F_OK) != 0)
+    error("File %s not found !\n", potential->param_string + 5);
+
+  /* Re-create the AGAMA potential */
+  potential->agama_potential = agama_createPotential(potential->param_string);
 }
 
 /**

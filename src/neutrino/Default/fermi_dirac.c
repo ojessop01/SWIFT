@@ -268,13 +268,25 @@ double neutrino_seed_to_fermi_dirac(uint64_t seed) {
   int index, interval;
   if (u < 0.025) {
     index = (int)((optimized_log10f(u) + 14.5229) / 12.9208 * tablen);
-    interval = anyrng.index_table_a[index < tablen ? index : tablen - 1] + 1;
+    if (index < 0)
+      index = 0;
+    else if (index >= tablen)
+      index = tablen - 1;
+    interval = anyrng.index_table_a[index] + 1;
   } else if (u < 0.975) {
     index = (int)((u - 0.025) / 0.95 * tablen);
-    interval = anyrng.index_table_b[index < tablen ? index : tablen - 1] + 1;
+    if (index < 0)
+      index = 0;
+    else if (index >= tablen)
+      index = tablen - 1;
+    interval = anyrng.index_table_b[index] + 1;
   } else {
     index = (int)(-(optimized_log10f(1 - u) + 1.60206) / 6.39794 * tablen);
-    interval = anyrng.index_table_c[index < tablen ? index : tablen - 1] + 1;
+    if (index < 0)
+      index = 0;
+    else if (index >= tablen)
+      index = tablen - 1;
+    interval = anyrng.index_table_c[index] + 1;
   }
 
   /* Retrieve the endpoints and cubic spline coefficients of this interval */
@@ -298,9 +310,9 @@ void neutrino_seed_to_direction(uint64_t seed, double n[3]) {
   /* Skip the first draw, which is used for the magnitude */
   seed += 0x9E3779B97f4A7C15;
 
-  /* Draw three numbers for the orientation of the momentum vector */
-  double u[3];
-  for (int i = 0; i < 3; i++) {
+  /* Draw two numbers for the orientation of the momentum vector */
+  double u[2];
+  for (int i = 0; i < 2; i++) {
     /* Scramble the bits with splitmix64 */
     uint64_t N = seed += 0x9E3779B97f4A7C15;
     N = (N ^ (N >> 30)) * 0xBF58476D1CE4E5B9;
@@ -310,18 +322,12 @@ void neutrino_seed_to_direction(uint64_t seed, double n[3]) {
     u[i] = ((double)N + 0.5) / ((double)UINT64_MAX + 1);
   }
 
-  /* Map to three independent Gaussians with Box-Mueller */
-  const double sqrt_log_u = sqrt(-2 * log(u[0]));
-  n[0] = sqrt_log_u * cos(2 * M_PI * u[1]);
-  n[1] = sqrt_log_u * sin(2 * M_PI * u[1]);
-  n[2] = sqrt_log_u * cos(2 * M_PI * u[2]);
+  /* Map uniformly onto the unit sphere */
+  const double cos_theta = 2.0 * u[0] - 1.0;
+  const double sin_theta = sqrt(fmax(0.0, 1.0 - cos_theta * cos_theta));
+  const double phi = 2.0 * M_PI * u[1];
 
-  /* Normalize the vector */
-  const double nmag = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-  if (nmag > 0) {
-    const double inv_nmag = 1.0 / nmag;
-    n[0] *= inv_nmag;
-    n[1] *= inv_nmag;
-    n[2] *= inv_nmag;
-  }
+  n[0] = sin_theta * cos(phi);
+  n[1] = sin_theta * sin(phi);
+  n[2] = cos_theta;
 }
