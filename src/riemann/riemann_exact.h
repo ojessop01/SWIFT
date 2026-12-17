@@ -159,6 +159,7 @@ __attribute__((always_inline)) INLINE static float riemann_guess_p(
   ppv =
       0.5f * (WL[4] + WR[4]) - 0.125f * (vR - vL) * (WL[0] + WR[0]) * (aL + aR);
   ppv = max(1.e-8f, ppv);
+  /* Avoid division by pmin == 0 when either side is pressureless. */
   if (pmin > 0.0f && pmax <= 2.0f * pmin && pmin <= ppv && ppv <= pmax) {
     pguess = ppv;
   } else {

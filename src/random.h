@@ -64,6 +64,7 @@ enum random_number_type {
   random_number_BH_kick = 303595777LL,
   random_number_sink_swallow = 7337737777LL,
   random_number_snapshot_sampling = 6561001LL,
+  /* Distinct prime salt (avoiding collision with random_number_stellar_feedback). */
   random_number_stellar_winds = 4398046511LL,
   random_number_HII_regions = 8134165677LL,
   random_number_enrichment_1 = 7245742351LL,

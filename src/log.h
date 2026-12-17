@@ -40,6 +40,7 @@
  */
 __attribute__((always_inline, const)) INLINE static float optimized_logf(
     float val) {
+  /* Handle non-positive inputs explicitly before bit manipulation. */
   if (val <= 0.f) {
     return (val == 0.f) ? -INFINITY : NAN;
   }

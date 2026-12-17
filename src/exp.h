@@ -69,6 +69,7 @@ __attribute__((always_inline, const)) INLINE static float optimized_expf(
    * into the exponent part of the floating-point
    * number */
   e.f = exp_f;
+  /* Shift in uint32_t to avoid undefined signed left-shift of negative i. */
   e.i += ((uint32_t)(int32_t)i) << 23;
 
   return e.f;

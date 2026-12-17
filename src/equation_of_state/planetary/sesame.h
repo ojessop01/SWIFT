@@ -977,6 +977,8 @@ INLINE static float SESAME_density_from_pressure_and_internal_energy(
   // search
   int idx_rho_ref = find_value_in_monot_incr_array(
       log_rho_ref, mat->table_log_rho, mat->num_rho);
+  // Clamp idx_rho_ref to [0, num_rho - 2] because interpolation accesses both
+  // idx and idx + 1.
   if (idx_rho_ref <= -1) {
     idx_rho_ref = 0;
   } else if (idx_rho_ref >= mat->num_rho - 1) {

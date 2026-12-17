@@ -108,6 +108,8 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
   const size_t t_index = terms->t_index;
 
   if ((time >= terms->times[t_index]) && (terms->final_injection == 0)) {
+    /* Increment atomically since forcing_hydro_terms_apply runs concurrently
+     * across runner threads. */
     atomic_inc(&terms->counter);
 
     const double SN_loc[3] = {terms->x_SN[t_index], terms->y_SN[t_index],
@@ -116,6 +118,7 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
     const int periodic = s->periodic;
     const double dim[3] = {s->dim[0], s->dim[1], s->dim[2]};
 
+    /* Vector points outward from SN_loc to particle p->x. */
     double dx = p->x[0] - SN_loc[0];
     double dy = p->x[1] - SN_loc[1];
     double dz = p->x[2] - SN_loc[2];
@@ -437,6 +440,7 @@ static INLINE void forcing_terms_init(struct swift_params *parameter_file,
   size_t nber_line = 0;
   while (getline(&line, &len, file) != -1) nber_line++;
 
+  /* Need at least a header line plus one SN row (avoids size_t underflow). */
   if (nber_line < 2) {
     free(line);
     fclose(file);
