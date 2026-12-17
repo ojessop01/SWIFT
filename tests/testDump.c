@@ -20,13 +20,15 @@
 /* Config parameters. */
 #include <config.h>
 
-#ifdef HAVE_POSIX_FALLOCATE /* Are we on a sensible platform? */
-#ifdef WITH_CSDS
+/* Combine both guards so the #else stub builds whenever either feature is missing. */
+#if defined(HAVE_POSIX_FALLOCATE) && \
+    defined(WITH_CSDS) /* Are we on a sensible platform? */
 
 /* Some standard headers. */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -53,10 +55,14 @@ int main(int argc, char *argv[]) {
   const int num_runs = 20;
   const int chunk_size = 1000;
 
-  /* Some constants. */
+  /* Create a unique temporary directory via mkdtemp() to avoid filename
+   * collisions when tests run in parallel within the same second. */
+  char tmpdir[] = "/tmp/SWIFT_dump_test_XXXXXX";
+  if (mkdtemp(tmpdir) == NULL) {
+    error("Failed to create temporary directory.");
+  }
   char filename[256];
-  const int now = time(NULL);
-  sprintf(filename, "/tmp/SWIFT_dump_test_%d.out", now);
+  snprintf(filename, sizeof(filename), "%s/dump.out", tmpdir);
 
   /* Prepare a threadpool to write to the dump. */
   struct threadpool t;
@@ -93,6 +99,7 @@ int main(int argc, char *argv[]) {
 
   /* Be clean */
   remove(filename);
+  rmdir(tmpdir);
 
   /* Return a happy number. */
   return 0;
@@ -103,9 +110,8 @@ int main(int argc, char *argv[]) {
 #include <stdio.h>
 
 int main(int argc, char *argv[]) {
-  printf("No posix_fallocate, not testing anything.\n");
+  printf("CSDS or posix_fallocate not enabled, not testing anything.\n");
   return 0;
 }
 
-#endif /* WITH_CSDS */
-#endif /* HAVE_POSIX_FALLOCATE */
+#endif /* HAVE_POSIX_FALLOCATE && WITH_CSDS */
