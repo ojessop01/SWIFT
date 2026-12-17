@@ -20,9 +20,7 @@
 #ifndef SWIFT_SPIN_JET_BLACK_HOLE_PART_H
 #define SWIFT_SPIN_JET_BLACK_HOLE_PART_H
 
-/*! The total number of rays used in AGN feedback */
-#define spinjet_blackhole_number_of_rays 50
-
+#include "black_holes_parameters.h"
 #include "black_holes_struct.h"
 #include "chemistry_struct.h"
 #include "particle_splitting_struct.h"

@@ -436,9 +436,16 @@ runner_iact_nonsym_feedback_apply(
 
         } else {
 
-          /* In the absence of a kick event, store the unused kinetic energy
-           * for heating */
-          E_kinetic_unused = 0.5 * energy_per_pair;
+          /* In the absence of a kick event, accumulate the unused kinetic
+           * energy for heating. Check true and mirror rays independently so a
+           * particle matched by both halves of a degenerate pair receives the
+           * full pair energy. */
+          if (pj->id == si->feedback_data.SNII_rays_true[i].id_min_length) {
+            E_kinetic_unused += 0.5 * energy_per_pair;
+          }
+          if (pj->id == si->feedback_data.SNII_rays_mirr[i].id_min_length) {
+            E_kinetic_unused += 0.5 * energy_per_pair;
+          }
         }
       }
     }

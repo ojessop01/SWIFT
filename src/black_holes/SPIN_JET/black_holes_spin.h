@@ -28,6 +28,7 @@
 #include "black_holes_struct.h"
 #include "hydro_properties.h"
 #include "inline.h"
+#include "periodic.h"
 #include "physical_constants.h"
 
 /**
@@ -1279,13 +1280,16 @@ __attribute__((always_inline)) INLINE static float mass_fraction_lost_to_GWs(
  * Rezolla (2009), ApJ, 704, Equations 6 and 7. For the fraction of mass lost,
  * we use Eqns 16-18 from Barausse et al. (2012), ApJ, 758.
  *
- * @param bp Pointer to the b-particle data.
+ * @param bpi Pointer to the primary b-particle data.
+ * @param bpj Pointer to the swallowed b-particle data.
  * @param constants Physical constants (in internal units).
- * @param props Properties of the black hole scheme.
+ * @param dim Dimensions of the simulation box.
+ * @param periodic Are we running with periodic boundary conditions?
  */
 __attribute__((always_inline)) INLINE static float
 black_hole_merger_spin_evolve(struct bpart *bpi, const struct bpart *bpj,
-                              const struct phys_const *constants) {
+                              const struct phys_const *constants,
+                              const double dim[3], const int periodic) {
 
   /* Check if something is wrong with the masses. This is important and could
      possibly happen as a result of jet spindown and mass loss at any time,
@@ -1330,55 +1334,26 @@ black_hole_merger_spin_evolve(struct bpart *bpi, const struct bpart *bpj,
                               spin2 * bpj->angular_momentum_direction[2]};
 
   /* We want to compute the direction of the orbital angular momentum of the
-     two BHs, which is used in the fits. Start by defining the coordinates in
-     the frame of one of the BHs (it doesn't matter which one, the total
-     angular momentum is the same). */
-  const float centre_of_mass[3] = {
-      (m1 * bpi->x[0] + m2 * bpj->x[0]) / (m1 + m2),
-      (m1 * bpi->x[1] + m2 * bpj->x[1]) / (m1 + m2),
-      (m1 * bpi->x[2] + m2 * bpj->x[2]) / (m1 + m2)};
-  const float centre_of_mass_vel[3] = {
-      (m1 * bpi->v[0] + m2 * bpj->v[0]) / (m1 + m2),
-      (m1 * bpi->v[1] + m2 * bpj->v[1]) / (m1 + m2),
-      (m1 * bpi->v[2] + m2 * bpj->v[2]) / (m1 + m2)};
+     two BHs, which is used in the fits. Use the periodically wrapped relative
+     separation so mergers across box boundaries keep the right sign. */
+  double dx[3] = {bpi->x[0] - bpj->x[0], bpi->x[1] - bpj->x[1],
+                  bpi->x[2] - bpj->x[2]};
+  if (periodic) {
+    dx[0] = nearest(dx[0], dim[0]);
+    dx[1] = nearest(dx[1], dim[1]);
+    dx[2] = nearest(dx[2], dim[2]);
+  }
+  const double dv[3] = {bpi->v[0] - bpj->v[0], bpi->v[1] - bpj->v[1],
+                        bpi->v[2] - bpj->v[2]};
+  const double reduced_mass =
+      (double)m1 * (double)m2 / ((double)m1 + (double)m2);
 
-  /* Coordinates of each of the BHs in the frame of the centre of mass. */
-  const float relative_coordinates_1[3] = {bpi->x[0] - centre_of_mass[0],
-                                           bpi->x[1] - centre_of_mass[1],
-                                           bpi->x[2] - centre_of_mass[2]};
-  const float relative_coordinates_2[3] = {bpj->x[0] - centre_of_mass[0],
-                                           bpj->x[1] - centre_of_mass[1],
-                                           bpj->x[2] - centre_of_mass[2]};
-
-  /* The velocities of each BH in the centre of mass frame. */
-  const float relative_velocities_1[3] = {bpi->v[0] - centre_of_mass_vel[0],
-                                          bpi->v[1] - centre_of_mass_vel[1],
-                                          bpi->v[2] - centre_of_mass_vel[2]};
-  const float relative_velocities_2[3] = {bpj->v[0] - centre_of_mass_vel[0],
-                                          bpj->v[1] - centre_of_mass_vel[1],
-                                          bpj->v[2] - centre_of_mass_vel[2]};
-
-  /* The angular momentum of each BH in the centre of mass frame. */
-  const float angular_momentum_1[3] = {
-      m1 * (relative_coordinates_1[1] * relative_velocities_1[2] -
-            relative_coordinates_1[2] * relative_velocities_1[1]),
-      m1 * (relative_coordinates_1[2] * relative_velocities_1[0] -
-            relative_coordinates_1[0] * relative_velocities_1[2]),
-      m1 * (relative_coordinates_1[0] * relative_velocities_1[1] -
-            relative_coordinates_1[1] * relative_velocities_1[0])};
-  const float angular_momentum_2[3] = {
-      m2 * (relative_coordinates_2[1] * relative_velocities_2[2] -
-            relative_coordinates_2[2] * relative_velocities_2[1]),
-      m2 * (relative_coordinates_2[2] * relative_velocities_2[0] -
-            relative_coordinates_2[0] * relative_velocities_2[2]),
-      m2 * (relative_coordinates_2[0] * relative_velocities_2[1] -
-            relative_coordinates_2[1] * relative_velocities_2[0])};
-
-  /* Calculate the orbital angular momentum itself. */
+  /* Calculate the orbital angular momentum in the centre-of-mass frame:
+     L_orb = (m1 * m2 / (m1 + m2)) * (dx x dv). */
   const float orbital_angular_momentum[3] = {
-      angular_momentum_1[0] + angular_momentum_2[0],
-      angular_momentum_1[1] + angular_momentum_2[1],
-      angular_momentum_1[2] + angular_momentum_2[2]};
+      (float)(reduced_mass * (dx[1] * dv[2] - dx[2] * dv[1])),
+      (float)(reduced_mass * (dx[2] * dv[0] - dx[0] * dv[2])),
+      (float)(reduced_mass * (dx[0] * dv[1] - dx[1] * dv[0]))};
 
   /* Calculate the magnitude of the orbital angular momentum. */
   const float orbital_angular_momentum_magnitude =
@@ -1459,17 +1434,17 @@ black_hole_merger_spin_evolve(struct bpart *bpi, const struct bpart *bpj,
                              l * orbital_angular_momentum_direction[1],
                              l * orbital_angular_momentum_direction[2]};
 
-  /* Final spin vector, constructed from the two spins and the auxilliary l
-     vector. */
+  /* Final spin vector, constructed from the two spins and the auxiliary l
+     vector (Eq. 6 of Barausse & Rezzolla 2009). */
   const float spin_vector[3] = {
-      (spin_vec1[0] +
-       spin_vec2[0] * mass_ratio * mass_ratio * l_vector[0] * mass_ratio) /
+      (spin_vec1[0] + spin_vec2[0] * mass_ratio * mass_ratio +
+       l_vector[0] * mass_ratio) /
           ((1.f + mass_ratio) * (1.f + mass_ratio)),
-      (spin_vec1[1] +
-       spin_vec2[1] * mass_ratio * mass_ratio * l_vector[1] * mass_ratio) /
+      (spin_vec1[1] + spin_vec2[1] * mass_ratio * mass_ratio +
+       l_vector[1] * mass_ratio) /
           ((1.f + mass_ratio) * (1.f + mass_ratio)),
-      (spin_vec1[2] +
-       spin_vec2[2] * mass_ratio * mass_ratio * l_vector[2] * mass_ratio) /
+      (spin_vec1[2] + spin_vec2[2] * mass_ratio * mass_ratio +
+       l_vector[2] * mass_ratio) /
           ((1.f + mass_ratio) * (1.f + mass_ratio))};
 
 #ifdef SWIFT_DEBUG_CHECKS

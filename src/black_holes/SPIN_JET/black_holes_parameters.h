@@ -38,4 +38,7 @@
  * Plummer) softening length. */
 #define const_max_repositioning_distance_ratio 3.f
 
+/*! The total number of rays used in AGN feedback */
+#define spinjet_blackhole_number_of_rays 50
+
 #endif /* SWIFT_SPIN_JET_BLACK_HOLES_PARAMETERS_H */

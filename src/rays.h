@@ -108,9 +108,10 @@ __attribute__((always_inline)) INLINE static float ray_arclength(
   const double sine_theta = sin(delta_theta / 2.0);
   const double sine_phi = sin(delta_phi / 2.0);
 
-  const float arc_length =
-      asin(sqrt(sine_theta * sine_theta +
-                cos(theta_1) * cos(theta_2) * sine_phi * sine_phi));
+  const double haversine =
+      sine_theta * sine_theta +
+      cos(theta_1) * cos(theta_2) * sine_phi * sine_phi;
+  const float arc_length = asin(sqrt(fmin(fmax(haversine, 0.0), 1.0)));
 
   return 2.f * r_sphere * arc_length;
 }
@@ -137,9 +138,17 @@ __attribute__((always_inline)) INLINE static void ray_minimise_arclength(
     const double rand_theta_gen, const double rand_phi_gen, const float m,
     struct ray_data_extra *ray_ext, const float *v) {
 
-  /* Angular coordinates of the particle with respect to the star/BH */
-  const double theta_j = acos(-dx[2] / r);
-  const double phi_j = atan2(-dx[1], -dx[0]);
+  /* Angular coordinates of the particle with respect to the star/BH.
+   * Guard against coincident particles (r == 0) and 1-ULP rounding outside
+   * [-1, 1] when dividing by single-precision r. */
+  double theta_j = 0.0;
+  double phi_j = 0.0;
+  if (r > 0.f) {
+    const double cos_theta_j =
+        fmin(fmax(-(double)dx[2] / (double)r, -1.0), 1.0);
+    theta_j = acos(cos_theta_j);
+    phi_j = atan2(-(double)dx[1], -(double)dx[0]);
+  }
 
   /* Transform the random number from [0,1[ to [-1, 1[ */
   const double cos_theta_ray = 2. * rand_theta_gen - 1.;
@@ -265,7 +274,7 @@ ray_kinetic_feedback_compute_kick_velocity(
     /* Compute the modulus of {a, b, c} and the kick angles */
     normalisation = sqrt(1.0 + b * b + c * c);
     phi_kick = atan2(b, 1.0);
-    theta_kick = acos(c / normalisation);
+    theta_kick = acos(fmin(fmax(c / normalisation, -1.0), 1.0));
   }
 
   /* If x2 and x1 are the same, we cannot divide by (x_2 - x_1)
@@ -288,7 +297,7 @@ ray_kinetic_feedback_compute_kick_velocity(
     /* Compute the modulus of {a ,b ,c} and the kick angles */
     normalisation = sqrt(1.0 + c * c);
     phi_kick = M_PI_2;
-    theta_kick = acos(c / normalisation);
+    theta_kick = acos(fmin(fmax(c / normalisation, -1.0), 1.0));
   }
 
   /* y_2 - y_1 = 0 as well as x_2 - x_1 = 0 */

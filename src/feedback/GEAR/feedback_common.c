@@ -341,9 +341,9 @@ void feedback_struct_dump(const struct feedback_props *feedback, FILE *stream) {
   struct feedback_props feedback_copy = *feedback;
 
   /* Zero the stellar_evolution */
-  stellar_evolution_zero_pointers(feedback_copy.stellar_model);
+  stellar_evolution_zero_pointers(&feedback_copy.stellar_model);
   if (feedback->metallicity_max_first_stars != -1) {
-    stellar_evolution_zero_pointers(feedback_copy.stellar_model_first_stars);
+    stellar_evolution_zero_pointers(&feedback_copy.stellar_model_first_stars);
   }
 
   restart_write_blocks((void *)&feedback_copy, sizeof(struct feedback_props), 1,
