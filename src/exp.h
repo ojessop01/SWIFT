@@ -27,6 +27,7 @@
 
 /* Standard headers */
 #include <math.h>
+#include <stdint.h>
 
 /**
  * @brief Compute the exponential of a number.
@@ -38,6 +39,10 @@
  */
 __attribute__((always_inline, const)) INLINE static float optimized_expf(
     const float x) {
+
+  /* Guard against IEEE-754 single-precision underflow and overflow */
+  if (x < -87.3f) return 0.f;
+  if (x > 88.7f) return INFINITY;
 
   /* Let's first express e^x as 2^i * e^f with
    * f in the range [-ln(2)/2, ln(2)/2] */
@@ -55,7 +60,7 @@ __attribute__((always_inline, const)) INLINE static float optimized_expf(
   exp_f = exp_f * f + 0.999999642f;
 
   union {
-    int i;
+    uint32_t i;
     float f;
   } e;
 
@@ -64,7 +69,7 @@ __attribute__((always_inline, const)) INLINE static float optimized_expf(
    * into the exponent part of the floating-point
    * number */
   e.f = exp_f;
-  e.i += ((int)i) << 23;
+  e.i += ((uint32_t)(int32_t)i) << 23;
 
   return e.f;
 }

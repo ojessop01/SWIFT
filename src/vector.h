@@ -103,14 +103,12 @@
 #define vec_dbl_ftoi(a) _mm512_cvttpd_epi32(a)
 #define vec_dbl_fmin(a, b) _mm512_min_pd(a, b)
 #define vec_dbl_fmax(a, b) _mm512_max_pd(a, b)
-#define vec_getoffsets(ptrs)                                                \
-  _mm512_insertf64x4(                                                       \
-      _mm512_insertf64x4(_mm512_setzero_pd(),                               \
-                         _mm512_cvtepi64_epi32(_mm512_load_epi64(ptrs) -    \
-                                               _mm512_set1_epi64(ptrs[0])), \
-                         0),                                                \
-      _mm512_cvtepi64_epi32(_mm512_load_epi64(&ptrs[4]) -                   \
-                            _mm512_set1_epi64(ptrs[0])),                    \
+#define vec_getoffsets(ptrs)                                            \
+  _mm512_inserti64x4(                                                   \
+      _mm512_castsi256_si512(_mm512_cvtepi64_epi32(_mm512_sub_epi64(    \
+          _mm512_load_epi64(ptrs), _mm512_set1_epi64((ptrs)[0])))),     \
+      _mm512_cvtepi64_epi32(_mm512_sub_epi64(                           \
+          _mm512_load_epi64(&(ptrs)[8]), _mm512_set1_epi64((ptrs)[0]))),\
       1)
 #define vec_gather(base, offsets) _mm512_i32gather_ps(offsets.m, base, 1)
 
@@ -135,21 +133,28 @@
 
 /* Performs a horizontal add on the vector and adds the result to a float. */
 #ifdef __ICC
-#define VEC_HADD(a, b) b += _mm512_reduce_add_ps(a.v)
+#define VEC_HADD(a, b) \
+  do {                 \
+    (b) += _mm512_reduce_add_ps((a).v); \
+  } while (0)
 #else /* _mm512_reduce_add_ps not present in GCC compiler. \
        TODO: Implement intrinsic version.*/
-#define VEC_HADD(a, b)                              \
-  {                                                 \
-    for (int i = 0; i < VEC_SIZE; i++) b += a.f[i]; \
-  }
+#define VEC_HADD(a, b)                                     \
+  do {                                                     \
+    for (int _i = 0; _i < VEC_SIZE; _i++) (b) += (a).f[_i]; \
+  } while (0)
 #endif
 
 /* Do nothing in the case of AVX-512 as there are already
  * instructions for left-packing.*/
-#define VEC_FORM_PACKED_MASK(mask, packed_mask) packed_mask = mask
+#define VEC_FORM_PACKED_MASK(mask, packed_mask) (packed_mask) = (mask)
 
-/* Finds the horizontal maximum of vector b and returns a float. */
-#define VEC_HMAX(a, b) b = _mm512_reduce_max_ps(a.v)
+/* Finds the horizontal maximum of vector a and updates float b with max. */
+#define VEC_HMAX(a, b)                                   \
+  do {                                                   \
+    const float _vec_hmax_tmp = _mm512_reduce_max_ps((a).v); \
+    if (_vec_hmax_tmp > (b)) (b) = _vec_hmax_tmp;        \
+  } while (0)
 
 /* Performs a left-pack on a vector based upon a mask and returns the result. */
 #define VEC_LEFT_PACK(a, mask, result) \
@@ -226,17 +231,21 @@
    .f[7] = a}
 
 /* Performs a horizontal add on the vector and adds the result to a float. */
-#define VEC_HADD(a, b)            \
-  a.v = _mm256_hadd_ps(a.v, a.v); \
-  a.v = _mm256_hadd_ps(a.v, a.v); \
-  b += a.f[0] + a.f[4];
+#define VEC_HADD(a, b)                       \
+  do {                                       \
+    vector _tmp;                             \
+    _tmp.v = _mm256_hadd_ps((a).v, (a).v);   \
+    _tmp.v = _mm256_hadd_ps(_tmp.v, _tmp.v); \
+    (b) += _tmp.f[0] + _tmp.f[4];            \
+  } while (0)
 
 /* Performs a horizontal maximum on the vector and takes the maximum of the
  * result with a float, b. */
-#define VEC_HMAX(a, b)                                     \
-  {                                                        \
-    for (int k = 0; k < VEC_SIZE; k++) b = max(b, a.f[k]); \
-  }
+#define VEC_HMAX(a, b)                                           \
+  do {                                                           \
+    for (int _k = 0; _k < VEC_SIZE; _k++)                        \
+      if ((a).f[_k] > (b)) (b) = (a).f[_k];                      \
+  } while (0)
 
 /* Returns the lower 128-bits of the 256-bit vector. */
 #define VEC_GET_LOW(a) _mm256_castps256_ps128(a)
@@ -253,26 +262,28 @@
 /* Check if we have AVX2 intrinsics alongside AVX */
 #ifdef HAVE_AVX2
 
-/* Used in VEC_FORM_PACKED_MASK */
-#define identity_indices 0x0706050403020100
 #define VEC_HAVE_GATHER
 #define vec_gather(base, offsets) _mm256_i32gather_ps(base, offsets.m, 1)
 
+#ifdef __BMI2__
+/* Used in VEC_FORM_PACKED_MASK */
+#define identity_indices 0x0706050403020100ULL
+
 /* Takes an integer mask and forms a left-packed integer vector
- * containing indices of the set bits in the integer mask.
- * Also returns the total number of bits set in the mask. */
+ * containing indices of the set bits in the integer mask. */
 #define VEC_FORM_PACKED_MASK(mask, packed_mask)                                \
-  {                                                                            \
-    unsigned long expanded_mask = _pdep_u64(mask, 0x0101010101010101);         \
+  do {                                                                         \
+    unsigned long expanded_mask = _pdep_u64((mask), 0x0101010101010101ULL);    \
     expanded_mask *= 0xFF;                                                     \
     unsigned long wanted_indices = _pext_u64(identity_indices, expanded_mask); \
     __m128i bytevec = _mm_cvtsi64_si128(wanted_indices);                       \
-    packed_mask.m = _mm256_cvtepu8_epi32(bytevec);                             \
-  }
+    (packed_mask).m = _mm256_cvtepu8_epi32(bytevec);                           \
+  } while (0)
+#endif /* __BMI2__ */
 
 /* Performs a left-pack on a vector based upon a mask and returns the result. */
 #define VEC_LEFT_PACK(a, mask, result) \
-  vec_unaligned_store(_mm256_permutevar8x32_ps(a, mask.m), result)
+  vec_unaligned_store(_mm256_permutevar8x32_ps((a), (mask).m), (result))
 #endif /* HAVE_AVX2 */
 
 /* Create an FMA using vec_add and vec_mul if FMA is not present. */
@@ -285,28 +296,29 @@
 #define vec_fnma(a, b, c) vec_sub(c, vec_mul(a, b))
 #endif
 
-/* Form a packed mask without intrinsics if AVX2 is not present. */
+/* Form a packed mask without intrinsics if AVX2/BMI2 is not present. */
 #ifndef VEC_FORM_PACKED_MASK
 
 /* Takes an integer mask and forms a left-packed integer vector
- * containing indices of the set bits in the integer mask.
- * Also returns the total number of bits set in the mask. */
-#define VEC_FORM_PACKED_MASK(mask, v_mask, pack)   \
-  {                                                \
-    for (int i = 0; i < VEC_SIZE; i++)             \
-      if ((mask & (1 << i))) v_mask.i[pack++] = i; \
-  }
+ * containing indices of the set bits in the integer mask. */
+#define VEC_FORM_PACKED_MASK(mask, packed_mask)                       \
+  do {                                                                \
+    int _pack = 0;                                                    \
+    for (int _i = 0; _i < VEC_SIZE; _i++)                             \
+      if (((mask) & (1 << _i))) (packed_mask).i[_pack++] = _i;        \
+    for (; _pack < VEC_SIZE; _pack++) (packed_mask).i[_pack] = 0;     \
+  } while (0)
 
 /* Takes two integer masks and forms two left-packed integer vectors
  * containing indices of the set bits in each corresponding integer mask.
  * Also returns the total number of bits set in the mask. */
 #define VEC_FORM_PACKED_MASK_2(mask, v_mask, pack, mask2, v_mask2, pack2) \
-  {                                                                       \
-    for (int i = 0; i < VEC_SIZE; i++) {                                  \
-      if ((mask & (1 << i))) v_mask.i[pack++] = i;                        \
-      if ((mask2 & (1 << i))) v_mask2.i[pack2++] = i;                     \
+  do {                                                                    \
+    for (int _i = 0; _i < VEC_SIZE; _i++) {                               \
+      if (((mask) & (1 << _i))) (v_mask).i[(pack)++] = _i;                \
+      if (((mask2) & (1 << _i))) (v_mask2).i[(pack2)++] = _i;             \
     }                                                                     \
-  }
+  } while (0)
 #endif
 
 /* Performs a left-pack on a vector based upon a mask and returns the result. */
@@ -314,22 +326,22 @@
  * manually by looping over the vectors. */
 #ifndef VEC_LEFT_PACK
 #define VEC_LEFT_PACK(a, mask, result)                                     \
-  {                                                                        \
-    __m256 t1 = _mm256_castps128_ps256(_mm256_extractf128_ps(a, 1));       \
-    __m256 t2 = _mm256_insertf128_ps(t1, _mm256_castps256_ps128(a), 1);    \
-    __m256 r0 = _mm256_permutevar_ps(a, mask);                             \
-    __m256 r1 = _mm256_permutevar_ps(t2, mask);                            \
-    __m128i k1 = _mm_slli_epi32(                                           \
-        (__m128i)(_mm_xor_si128((__m128i)VEC_GET_HIGH((__m256)mask),       \
-                                (__m128i)_mm_set1_epi32(4))),              \
+  do {                                                                     \
+    __m256 _t1 = _mm256_castps128_ps256(_mm256_extractf128_ps((a), 1));    \
+    __m256 _t2 = _mm256_insertf128_ps(_t1, _mm256_castps256_ps128(a), 1);  \
+    __m256 _r0 = _mm256_permutevar_ps((a), (mask).m);                      \
+    __m256 _r1 = _mm256_permutevar_ps(_t2, (mask).m);                      \
+    __m128i _k1 = _mm_slli_epi32(                                          \
+        _mm_xor_si128(_mm256_extractf128_si256((mask).m, 1),               \
+                      _mm_set1_epi32(4)),                                  \
         29);                                                               \
-    __m128i k0 = _mm_slli_epi32((__m128i)(VEC_GET_LOW((__m256)mask)), 29); \
-    __m256 kk =                                                            \
-        _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_castsi128_ps(k0)), \
-                             _mm_castsi128_ps(k1), 1);                     \
-    *((__m256 *)(result)) = _mm256_blendv_ps(r0, r1, kk);                  \
-  }
-#endif /* HAVE_AVX2 */
+    __m128i _k0 = _mm_slli_epi32(_mm256_castsi256_si128((mask).m), 29);    \
+    __m256 _kk =                                                           \
+        _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_castsi128_ps(_k0)),\
+                             _mm_castsi128_ps(_k1), 1);                    \
+    vec_unaligned_store(_mm256_blendv_ps(_r0, _r1, _kk), (result));        \
+  } while (0)
+#endif /* VEC_LEFT_PACK */
 
 /* SSE intrinsics*/
 #elif defined(HAVE_SSE2)
@@ -340,7 +352,7 @@
 #define vec_load(a) _mm_load_ps(a)
 #define vec_store(a, addr) _mm_store_ps(addr, a)
 #define vec_setzero() _mm_setzero_ps()
-#define vec_setintzero() _mm_setzero_si256()
+#define vec_setintzero() _mm_setzero_si128()
 #define vec_set1(a) _mm_set1_ps(a)
 #define vec_setint1(a) _mm_set1_epi32(a)
 #define vec_set(a, b, c, d) _mm_set_ps(d, c, b, a)
@@ -358,7 +370,16 @@
 #define vec_fmin(a, b) _mm_min_ps(a, b)
 #define vec_fmax(a, b) _mm_max_ps(a, b)
 #define vec_fabs(a) _mm_andnot_ps(_mm_set1_ps(-0.f), a)
+#ifdef HAVE_SSE4_1
 #define vec_floor(a) _mm_floor_ps(a)
+#else
+__attribute__((always_inline)) INLINE static __m128 vec_sse2_floor_ps(
+    __m128 a) {
+  __m128 t = _mm_cvtepi32_ps(_mm_cvttps_epi32(a));
+  return _mm_sub_ps(t, _mm_and_ps(_mm_cmplt_ps(a, t), _mm_set1_ps(1.f)));
+}
+#define vec_floor(a) vec_sse2_floor_ps(a)
+#endif
 #define vec_cmp_gt(a, b) _mm_cmpgt_ps(a, b)
 #define vec_cmp_lt(a, b) _mm_cmplt_ps(a, b)
 #define vec_cmp_lte(a, b) _mm_cmple_ps(a, b)
@@ -398,16 +419,22 @@
 #define FILL_VEC(a) {.f[0] = a, .f[1] = a, .f[2] = a, .f[3] = a}
 
 /* Performs a horizontal add on the vector and adds the result to a float. */
-#define VEC_HADD(a, b)         \
-  a.v = _mm_hadd_ps(a.v, a.v); \
-  b += a.f[0] + a.f[1];
+#define VEC_HADD(a, b)                                                   \
+  do {                                                                   \
+    __m128 _shuf = _mm_shuffle_ps((a).v, (a).v, _MM_SHUFFLE(2, 3, 0, 1));\
+    __m128 _sums = _mm_add_ps((a).v, _shuf);                             \
+    _shuf = _mm_movehl_ps(_shuf, _sums);                                 \
+    _sums = _mm_add_ss(_sums, _shuf);                                    \
+    (b) += _mm_cvtss_f32(_sums);                                         \
+  } while (0)
 
 /* Performs a horizontal maximum on the vector and takes the maximum of the
  * result with a float, b. */
-#define VEC_HMAX(a, b)                                     \
-  {                                                        \
-    for (int k = 0; k < VEC_SIZE; k++) b = max(b, a.f[k]); \
-  }
+#define VEC_HMAX(a, b)                                           \
+  do {                                                           \
+    for (int _k = 0; _k < VEC_SIZE; _k++)                        \
+      if ((a).f[_k] > (b)) (b) = (a).f[_k];                      \
+  } while (0)
 
 /* Create an FMA using vec_add and vec_mul if AVX2 is not present. */
 #ifndef vec_fma

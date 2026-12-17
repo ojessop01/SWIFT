@@ -38,6 +38,10 @@ struct eos_parameters eos = {.isothermal_internal_energy = -1.};
 #elif defined(EOS_BAROTROPIC_GAS)
 struct eos_parameters eos = {.vacuum_sound_speed2 = -1.,
                              .inverse_core_density = -1.};
+#elif defined(EOS_CONTINUOUS_BAROTROPIC_GAS)
+struct eos_parameters eos = {.vacuum_sound_speed2 = -1.,
+                             .inverse_core_density = -1.,
+                             .external_pressure = -1.};
 #else
 struct eos_parameters eos;
 #endif

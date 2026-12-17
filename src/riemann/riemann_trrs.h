@@ -67,9 +67,11 @@ __attribute__((always_inline)) INLINE static void riemann_solver_solve(
   vL = WL[1] * n_unit[0] + WL[2] * n_unit[1] + WL[3] * n_unit[2];
   vR = WR[1] * n_unit[0] + WR[2] * n_unit[1] + WR[3] * n_unit[2];
 
-  /* calculate the sound speeds */
-  aL = sqrtf(hydro_gamma * WL[4] / WL[0]);
-  aR = sqrtf(hydro_gamma * WR[4] / WR[0]);
+  /* calculate the sound speeds (safely handling vacuum density == 0) */
+  const float rhoLinv = (WL[0] > 0.0f) ? 1.0f / WL[0] : 0.0f;
+  const float rhoRinv = (WR[0] > 0.0f) ? 1.0f / WR[0] : 0.0f;
+  aL = sqrtf(hydro_gamma * WL[4] * rhoLinv);
+  aR = sqrtf(hydro_gamma * WR[4] * rhoRinv);
 
   if (riemann_is_vacuum(WL, WR, vL, vR, aL, aR)) {
     riemann_solve_vacuum(WL, WR, vL, vR, aL, aR, Whalf, n_unit);

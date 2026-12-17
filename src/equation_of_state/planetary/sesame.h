@@ -193,6 +193,9 @@ INLINE static void load_table_SESAME(struct SESAME_params *mat,
         table_file, version_date, mat->version_date);
   c = fscanf(f, "%d %d", &mat->num_rho, &mat->num_T);
   if (c != 2) error("Failed to read the SESAME EoS table %s", table_file);
+  if (mat->num_rho < 2 || mat->num_T < 2)
+    error("SESAME EoS table %s must have at least 2x2 entries (got %dx%d)",
+          table_file, mat->num_rho, mat->num_T);
 
   // Allocate table memory
   mat->table_log_rho = (float *)malloc(mat->num_rho * sizeof(float));
@@ -840,15 +843,21 @@ INLINE static float SESAME_temperature_from_internal_energy(
   // Intersect line passing through (log_rho_1, log_T_1), (log_rho_2, log_T_2)
   // with line density = log_rho
 
-  // Check for log_T_1 == log_T_2
+  // Check for log_T_1 == log_T_2 or duplicate density entries
   float log_T;
   if (log_T_1 == log_T_2) {
     log_T = log_T_1;
+  } else if (log_rho_1 == log_rho_2) {
+    log_T = 0.5f * (log_T_1 + log_T_2);
   } else {
     // log_rho = slope*log_T + intercept
     const float slope = (log_rho_1 - log_rho_2) / (log_T_1 - log_T_2);
-    const float intercept = log_rho_1 - slope * log_T_1;
-    log_T = (log_rho - intercept) / slope;
+    if (slope == 0.f) {
+      log_T = 0.5f * (log_T_1 + log_T_2);
+    } else {
+      const float intercept = log_rho_1 - slope * log_T_1;
+      log_T = (log_rho - intercept) / slope;
+    }
   }
 
   // Convert back from log
@@ -928,15 +937,21 @@ INLINE static float SESAME_density_from_pressure_and_temperature(
   // Intersect line passing through (log_rho_1, log_T_1), (log_rho_2, log_T_2)
   // with line temperature = log_T
 
-  // Check for log_rho_1 == log_rho_2
+  // Check for log_rho_1 == log_rho_2 or duplicate temperature entries
   float log_rho;
   if (log_rho_1 == log_rho_2) {
     log_rho = log_rho_1;
+  } else if (log_T_1 == log_T_2) {
+    log_rho = 0.5f * (log_rho_1 + log_rho_2);
   } else {
     // log_T = slope*log_rho + intercept
     const float slope = (log_T_1 - log_T_2) / (log_rho_1 - log_rho_2);
-    const float intercept = log_T_1 - slope * log_rho_1;
-    log_rho = (log_T - intercept) / slope;
+    if (slope == 0.f) {
+      log_rho = 0.5f * (log_rho_1 + log_rho_2);
+    } else {
+      const float intercept = log_T_1 - slope * log_rho_1;
+      log_rho = (log_T - intercept) / slope;
+    }
   }
 
   // Convert back from log
@@ -948,8 +963,8 @@ INLINE static float SESAME_density_from_pressure_and_internal_energy(
     float P, float u, float rho_ref, float rho_sph,
     const struct SESAME_params *mat) {
 
-  // Return the unchanged density if u or P is non-positive
-  if (u <= 0.f || P <= 0.f) {
+  // Return the unchanged density if u, P, or rho_ref is non-positive
+  if (u <= 0.f || P <= 0.f || rho_ref <= 0.f || mat->num_rho < 2) {
     return rho_sph;
   }
 
@@ -962,6 +977,11 @@ INLINE static float SESAME_density_from_pressure_and_internal_energy(
   // search
   int idx_rho_ref = find_value_in_monot_incr_array(
       log_rho_ref, mat->table_log_rho, mat->num_rho);
+  if (idx_rho_ref <= -1) {
+    idx_rho_ref = 0;
+  } else if (idx_rho_ref >= mat->num_rho - 1) {
+    idx_rho_ref = mat->num_rho - 2;
+  }
 
   // If no roots are found in the current search range, we increase search range
   // by search_factor_log_rho above and below the reference density each
@@ -994,12 +1014,16 @@ INLINE static float SESAME_density_from_pressure_and_internal_energy(
   idx_rho_below_min = find_value_in_monot_incr_array(
       log_rho_min, mat->table_log_rho, mat->num_rho);
 
-  // Ensure not outside the table
-  if (idx_rho_above_max >= mat->num_rho) {
-    idx_rho_above_max = mat->num_rho - 1;
+  // Ensure not outside the table (must allow indexing idx_rho + 1)
+  if (idx_rho_above_max <= -1) {
+    idx_rho_above_max = 0;
+  } else if (idx_rho_above_max >= mat->num_rho - 1) {
+    idx_rho_above_max = mat->num_rho - 2;
   }
   if (idx_rho_below_min <= -1) {
     idx_rho_below_min = 0;
+  } else if (idx_rho_below_min >= mat->num_rho - 1) {
+    idx_rho_below_min = mat->num_rho - 2;
   }
 
   // When searching above/below, we are looking for where the pressure P(rho, u)
@@ -1119,7 +1143,11 @@ INLINE static float SESAME_density_from_pressure_and_internal_energy(
     if ((P_above_lower - P) * (P_above_upper - P) <= 0.f) {
 
       // If there is a root, interpolate between the table values:
-      intp_rho = (log_P - P_1_2) / (P_3_4 - P_1_2);
+      if (P_3_4 != P_1_2) {
+        intp_rho = (log_P - P_1_2) / (P_3_4 - P_1_2);
+      } else {
+        intp_rho = 0.5f;
+      }
 
       closest_root = expf(mat->table_log_rho[idx_rho] +
                           intp_rho * (mat->table_log_rho[idx_rho + 1] -
@@ -1143,6 +1171,11 @@ INLINE static float SESAME_density_from_pressure_and_internal_energy(
     log_rho_min = log_rho_ref - (logf(closest_root) - log_rho_ref);
     idx_rho_below_min = find_value_in_monot_incr_array(
         log_rho_min, mat->table_log_rho, mat->num_rho);
+    if (idx_rho_below_min <= -1) {
+      idx_rho_below_min = 0;
+    } else if (idx_rho_below_min >= mat->num_rho - 1) {
+      idx_rho_below_min = mat->num_rho - 2;
+    }
   }
 
   // Now look for roots below rho_ref
@@ -1250,7 +1283,11 @@ INLINE static float SESAME_density_from_pressure_and_internal_energy(
     if ((P_below_lower - P) * (P_below_upper - P) <= 0.f) {
 
       // If there is a root, interpolate between the table values:
-      intp_rho = (log_P - P_1_2) / (P_3_4 - P_1_2);
+      if (P_3_4 != P_1_2) {
+        intp_rho = (log_P - P_1_2) / (P_3_4 - P_1_2);
+      } else {
+        intp_rho = 0.5f;
+      }
 
       root_below = expf(mat->table_log_rho[idx_rho] +
                         intp_rho * (mat->table_log_rho[idx_rho + 1] -

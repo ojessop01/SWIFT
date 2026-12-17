@@ -203,6 +203,8 @@ INLINE static void set_Til_custom(struct Til_params *mat,
   c = fscanf(f, "%f %f %f %f", &mat->rho_cold_min, &mat->rho_cold_max,
              &mat->rho_min, &mat->rho_max);
   if (c != 4) error("Failed to read the Tillotson EoS file %s", param_file);
+
+  fclose(f);
 }
 
 // Convert to internal units
@@ -228,8 +230,8 @@ INLINE static void convert_units_Til(struct Til_params *mat,
         units_cgs_conversion_factor(&si, UNIT_CONV_ENERGY_PER_UNIT_MASS);
   }
 
-  mat->C_V *= units_cgs_conversion_factor(&si, UNIT_CONV_ENERGY_PER_UNIT_MASS);
-  // Entropy units don't work? using internal kelvin
+  mat->C_V *=
+      units_cgs_conversion_factor(&si, UNIT_CONV_PHYSICAL_ENTROPY_PER_UNIT_MASS);
 
   mat->rho_cold_min *= units_cgs_conversion_factor(&si, UNIT_CONV_DENSITY);
   mat->rho_cold_max *= units_cgs_conversion_factor(&si, UNIT_CONV_DENSITY);
@@ -250,8 +252,8 @@ INLINE static void convert_units_Til(struct Til_params *mat,
         units_cgs_conversion_factor(us, UNIT_CONV_ENERGY_PER_UNIT_MASS);
   }
 
-  mat->C_V /= units_cgs_conversion_factor(us, UNIT_CONV_ENERGY_PER_UNIT_MASS);
-  // Entropy units don't work? using internal kelvin
+  mat->C_V /=
+      units_cgs_conversion_factor(us, UNIT_CONV_PHYSICAL_ENTROPY_PER_UNIT_MASS);
 
   mat->rho_cold_min /= units_cgs_conversion_factor(us, UNIT_CONV_DENSITY);
   mat->rho_cold_max /= units_cgs_conversion_factor(us, UNIT_CONV_DENSITY);
@@ -458,8 +460,8 @@ INLINE static void set_Til_u_cold(struct Til_params *mat,
                                   enum eos_planetary_material_id mat_id) {
 
   const int N = 10000;
-  const float rho_min = 100.f;
-  const float rho_max = 100000.f;
+  const float rho_min = mat->rho_cold_min;
+  const float rho_max = mat->rho_cold_max;
 
   // Allocate table memory
   mat->A1_u_cold = (float *)malloc(N * sizeof(float));
@@ -483,20 +485,20 @@ INLINE static float compute_fast_u_cold(const float density,
 
   const float drho = (rho_max - rho_min) / (N - 1);
 
-  const int a = (int)((density - rho_min) / drho);
-  const int b = a + 1;
-
   float u_cold;
-  if (a >= 0 && a < (N - 1)) {
-    u_cold = mat->A1_u_cold[a];
-    u_cold += ((mat->A1_u_cold[b] - mat->A1_u_cold[a]) / drho) *
-              (density - rho_min - a * drho);
-  } else if (density < rho_min) {
+  if (density < rho_min) {
     u_cold = mat->A1_u_cold[0];
-  } else {
+  } else if (density >= rho_max) {
     u_cold = mat->A1_u_cold[N - 1];
     u_cold += ((mat->A1_u_cold[N - 1] - mat->A1_u_cold[N - 2]) / drho) *
               (density - rho_max);
+  } else {
+    int a = (int)((density - rho_min) / drho);
+    if (a >= N - 1) a = N - 2;
+    const int b = a + 1;
+    u_cold = mat->A1_u_cold[a];
+    u_cold += ((mat->A1_u_cold[b] - mat->A1_u_cold[a]) / drho) *
+              (density - rho_min - a * drho);
   }
   return u_cold;
 }
@@ -504,6 +506,10 @@ INLINE static float compute_fast_u_cold(const float density,
 // gas_temperature_from_internal_energy
 INLINE static float Til_temperature_from_internal_energy(
     const float density, const float u, const struct Til_params *mat) {
+
+  if (mat->C_V <= 0.f) {
+    return 0.f;
+  }
 
   const float u_cold = compute_fast_u_cold(density, mat);
 
@@ -683,6 +689,13 @@ INLINE static float Til_density_from_pressure_and_internal_energy(
       break;
     }
 
+    // Skip cold_min / hybrid_min curves if the material has no low-density
+    // ramp (e.g. iron, granite, basalt with eta_min == eta_zero == 0)
+    if ((curve == Til_region_cold_min || curve == Til_region_hybrid_min) &&
+        mat->eta_min <= mat->eta_zero) {
+      continue;
+    }
+
     // Start iteration at reference value
     float rho_iter = rho_ref;
 
@@ -747,6 +760,10 @@ INLINE static float Til_density_from_pressure_and_internal_energy(
     // Now iterate
     for (int j = 0; j < max_iter; j++) {
 
+      if (rho_iter <= 0.f) {
+        break;
+      }
+
       const float eta_iter = rho_iter / mat->rho_0;
       const float eta_iter_sq = eta_iter * eta_iter;
       const float mu_iter = eta_iter - 1.0f;
@@ -786,6 +803,7 @@ INLINE static float Til_density_from_pressure_and_internal_energy(
 
         // if curve is cold then we've got everything we need
         if (curve == Til_region_cold) {
+          if (dP_c_drho_iter == 0.f) break;
           rho_iter -= P_c_iter / dP_c_drho_iter;
           // Don't use these:
           P_h_iter = 0.f;
@@ -813,6 +831,7 @@ INLINE static float Til_density_from_pressure_and_internal_energy(
 
         // if curve is cold_min then we've got everything we need
         if (curve == Til_region_cold_min) {
+          if (dP_c_drho_iter == 0.f) break;
           rho_iter -= P_c_iter / dP_c_drho_iter;
           // Don't use these:
           P_c_iter = 0.f;
@@ -841,6 +860,7 @@ INLINE static float Til_density_from_pressure_and_internal_energy(
 
         // if curve is hot then we've got everything we need
         if (curve == Til_region_hot) {
+          if (dP_h_drho_iter == 0.f) break;
           rho_iter -= P_h_iter / dP_h_drho_iter;
         }
       }
@@ -854,6 +874,7 @@ INLINE static float Til_density_from_pressure_and_internal_energy(
         const float dP_hybrid_drho_iter = ((u - mat->u_iv) * dP_h_drho_iter +
                                            (mat->u_cv - u) * dP_c_drho_iter) /
                                           (mat->u_cv - mat->u_iv);
+        if (dP_hybrid_drho_iter == 0.f) break;
         rho_iter -= P_hybrid_iter / dP_hybrid_drho_iter;
         P_fraction = P_hybrid_iter / P;
       }
