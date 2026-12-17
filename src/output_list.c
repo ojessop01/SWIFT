@@ -53,6 +53,13 @@ void output_list_read_file(struct output_list *output_list,
   size_t nber_line = 0;
   while (getline(&line, &len, file) != -1) nber_line++;
 
+  if (nber_line < 2) {
+    free(line);
+    fclose(file);
+    error("Output list file '%s' must contain a header and at least one entry.",
+          filename);
+  }
+
   output_list->size = nber_line - 1; /* Do not count header */
 
   /* Return to start of file and initialize time array */
@@ -62,7 +69,8 @@ void output_list_read_file(struct output_list *output_list,
   output_list->select_output_indices =
       (int *)malloc(sizeof(int) * output_list->size);
 
-  if ((!output_list->times) || (!output_list->select_output_indices)) {
+  if ((!output_list->times) || (!output_list->snapshot_labels) ||
+      (!output_list->select_output_indices)) {
     error(
         "Unable to malloc output_list. "
         "Try reducing the number of lines in %s",
@@ -144,18 +152,28 @@ void output_list_read_file(struct output_list *output_list,
   int found_select_output = 0;
   char select_output_buffer[FIELD_BUFFER_SIZE] =
       select_output_header_default_name;
+  char raw_select_output[FIELD_BUFFER_SIZE + 1];
+  char fmt_select_label[32];
+  char fmt_select[32];
+  snprintf(fmt_select_label, sizeof(fmt_select_label), "%%lf, %%%d[^,], %%d",
+           FIELD_BUFFER_SIZE);
+  snprintf(fmt_select, sizeof(fmt_select), "%%lf, %%%ds", FIELD_BUFFER_SIZE);
+
   while (getline(&line, &len, file) != -1) {
+
+    if (ind >= output_list->size)
+      error("Output list file '%s' changed size while reading.", filename);
 
     double *time = &output_list->times[ind];
     int *label = &output_list->snapshot_labels[ind];
 
     /* Write data to output_list */
     if (output_list->select_output_on && output_list->alternative_labels_on) {
-      read_successfully = sscanf(line, "%lf, %[^,], %d", time,
-                                 select_output_buffer, label) == 3;
+      read_successfully =
+          sscanf(line, fmt_select_label, time, raw_select_output, label) == 3;
     } else if (output_list->select_output_on) {
       read_successfully =
-          sscanf(line, "%lf, %s", time, select_output_buffer) == 2;
+          sscanf(line, fmt_select, time, raw_select_output) == 2;
     } else {
       read_successfully = sscanf(line, "%lf", time) == 1;
     }
@@ -167,8 +185,23 @@ void output_list_read_file(struct output_list *output_list,
           line, filename);
     }
 
+    if (output_list->select_output_on) {
+      if (strlen(raw_select_output) >= FIELD_BUFFER_SIZE) {
+        error(
+            "Output selection name '%s' is too long (max %d characters) in "
+            "file '%s'.",
+            raw_select_output, FIELD_BUFFER_SIZE - 1, filename);
+      }
+      strcpy(select_output_buffer, raw_select_output);
+    }
+
     /* Transform input into correct time (e.g. ages or scale factor) */
-    if (type == OUTPUT_LIST_REDSHIFT) *time = 1. / (1. + *time);
+    if (type == OUTPUT_LIST_REDSHIFT) {
+      if (*time <= -1.)
+        error("Invalid redshift %g (must be > -1) in output list '%s'.", *time,
+              filename);
+      *time = 1. / (1. + *time);
+    }
 
     if (cosmo && type == OUTPUT_LIST_AGE)
       *time = cosmology_get_scale_factor(cosmo, *time);
@@ -193,6 +226,13 @@ void output_list_read_file(struct output_list *output_list,
     /* If we did not assign it above, we haven't encountered this name before
      * and we need to create this name in the array */
     if (!found_select_output) {
+      if (output_list->select_output_number_of_names >=
+          OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES) {
+        error(
+            "Too many distinct output selection styles in '%s' (maximum is "
+            "%d).",
+            filename, OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES);
+      }
       strcpy(
           output_list
               ->select_output_names[output_list->select_output_number_of_names],
@@ -264,6 +304,7 @@ void output_list_read_next_time(struct output_list *t, const struct engine *e,
   /* Find next snapshot above current time */
   double time = t->times[t->cur_ind];
   size_t ind = t->cur_ind;
+  *ti_next = -1;
   while (time <= time_end) {
 
     /* Output time on the integer timeline */
@@ -300,7 +341,7 @@ void output_list_read_next_time(struct output_list *t, const struct engine *e,
   }
 
   /* Deal with last statistics */
-  if (*ti_next >= max_nr_timesteps || ind == t->size || time >= time_end) {
+  if (ind == t->size || time >= time_end || *ti_next >= max_nr_timesteps) {
     *ti_next = -1;
     if (e->verbose && t->final_step_dump != 1) {
       message("No further output time for %s.", name);
@@ -367,7 +408,9 @@ void output_list_init(struct output_list **list, const struct engine *e,
 
   /* Read output on/off */
   char param_name[PARSER_MAX_LINE_SIZE];
-  sprintf(param_name, "%s:output_list_on", name);
+  if (snprintf(param_name, PARSER_MAX_LINE_SIZE, "%s:output_list_on", name) >=
+      PARSER_MAX_LINE_SIZE)
+    error("Output list section name '%s' is too long.", name);
   const int output_list_on = parser_get_opt_param_int(params, param_name, 0);
 
   /* Check if read output_list */
@@ -375,12 +418,15 @@ void output_list_init(struct output_list **list, const struct engine *e,
 
   /* Read output_list for snapshots */
   *list = (struct output_list *)malloc(sizeof(struct output_list));
+  if (*list == NULL) error("Unable to malloc output_list.");
   bzero(*list, sizeof(struct output_list));
   (*list)->output_list_on = output_list_on;
 
   /* Read filename */
   char filename[PARSER_MAX_LINE_SIZE];
-  sprintf(param_name, "%s:output_list", name);
+  if (snprintf(param_name, PARSER_MAX_LINE_SIZE, "%s:output_list", name) >=
+      PARSER_MAX_LINE_SIZE)
+    error("Output list section name '%s' is too long.", name);
   parser_get_param_string(params, param_name, filename);
 
   if (e->verbose) message("Reading %s output file.", name);
@@ -493,14 +539,19 @@ void output_list_struct_restore(struct output_list *list, FILE *stream) {
                       "output_list struct");
 
   list->times = (double *)malloc(sizeof(double) * list->size);
+  if (list->times == NULL) error("Unable to malloc output_list times.");
   restart_read_blocks(list->times, list->size, sizeof(double), stream, NULL,
                       "times");
 
   list->select_output_indices = (int *)malloc(sizeof(int) * list->size);
+  if (list->select_output_indices == NULL)
+    error("Unable to malloc output_list select_output_indices.");
   restart_read_blocks(list->select_output_indices, list->size, sizeof(int),
                       stream, NULL, "select_output_indices");
 
   list->snapshot_labels = (int *)malloc(sizeof(int) * list->size);
+  if (list->snapshot_labels == NULL)
+    error("Unable to malloc output_list snapshot_labels.");
   restart_read_blocks(list->snapshot_labels, list->size, sizeof(int), stream,
                       NULL, "snapshot_labels");
 }

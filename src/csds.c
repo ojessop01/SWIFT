@@ -27,6 +27,7 @@
 /* Some standard headers. */
 #include <hdf5.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -293,9 +294,9 @@ void csds_log_parts(struct csds_writer *log, const struct part *p,
 
 #ifdef SWIFT_DEBUG_CHECKS
   /* Ensure that the buffer was fully used */
-  const int diff = buff - buff_before;
-  if (diff != (int)size_total) {
-    error("The requested buffer was not totally used: %i != %zi", diff,
+  const ptrdiff_t diff = buff - buff_before;
+  if (diff != (ptrdiff_t)size_total) {
+    error("The requested buffer was not totally used: %td != %zu", diff,
           size_total);
   }
 #endif
@@ -447,9 +448,9 @@ void csds_log_sparts(struct csds_writer *log, struct spart *sp, int count,
   }
 #ifdef SWIFT_DEBUG_CHECKS
   /* Ensure that the buffer was fully used */
-  const int diff = buff - buff_before;
-  if (diff != (int)size_total) {
-    error("It seems that the requested buffer was not totally used: %i != %zi",
+  const ptrdiff_t diff = buff - buff_before;
+  if (diff != (ptrdiff_t)size_total) {
+    error("It seems that the requested buffer was not totally used: %td != %zu",
           diff, size_total);
   }
 #endif
@@ -616,9 +617,9 @@ void csds_log_gparts(struct csds_writer *log, struct gpart *p, int count,
   }
 #ifdef SWIFT_DEBUG_CHECKS
   /* Ensure that the buffer was fully used */
-  const int diff = buff - buff_before;
-  if (diff != (int)size_total) {
-    error("It seems that the requested buffer was not totally used: %i != %zi",
+  const ptrdiff_t diff = buff - buff_before;
+  if (diff != (ptrdiff_t)size_total) {
+    error("It seems that the requested buffer was not totally used: %td != %zu",
           diff, size_total);
   }
 #endif
@@ -718,6 +719,8 @@ void csds_init_masks(struct csds_writer *log, const struct engine *e) {
   }
 
   struct csds_field list[100];
+  memset(list, 0, sizeof(list));
+  const int max_fields = (int)(sizeof(list) / sizeof(list[0]));
   int num_fields = 0;
 
   /* The next fields must be the two first ones. */
@@ -727,6 +730,7 @@ void csds_init_masks(struct csds_writer *log, const struct engine *e) {
   }
   csds_define_common_field(list[CSDS_SPECIAL_FLAGS_INDEX], "SpecialFlags",
                            sizeof(uint32_t));
+  list[CSDS_SPECIAL_FLAGS_INDEX].type = mask_for_special_flags;
   num_fields += 1;
 
   /* Add the timestamp */
@@ -735,14 +739,14 @@ void csds_init_masks(struct csds_writer *log, const struct engine *e) {
   }
   csds_define_common_field(list[CSDS_TIMESTAMP_INDEX], "Timestamp",
                            sizeof(integertime_t) + sizeof(double));
-  list[num_fields].type = mask_for_timestep;  // flag it as timestamp
+  list[CSDS_TIMESTAMP_INDEX].type = mask_for_timestep; /* flag as timestamp */
   num_fields += 1;
 
   /* Initialize all the particles types */
   for (int i = 0; i < swift_type_count; i++) {
     int tmp_num_fields = 0;
     struct csds_field *current = &list[num_fields];
-    enum mask_for_type mask_for_type;
+    enum mask_for_type mask_for_type = mask_for_timestep;
 
     /* Set the pointer */
     log->field_pointers[i] = current;
@@ -793,6 +797,9 @@ void csds_init_masks(struct csds_writer *log, const struct engine *e) {
 
     /* Update the number of fields */
     num_fields += tmp_num_fields;
+    if (num_fields > max_fields) {
+      error("Too many CSDS fields (%d > %d).", num_fields, max_fields);
+    }
     log->number_fields[i] = tmp_num_fields;
   }
 
@@ -817,8 +824,16 @@ void csds_init_masks(struct csds_writer *log, const struct engine *e) {
     if (list[i].mask != 0) {
       continue;
     }
+
+    /* Check that we have enough available flags before shifting. */
+    if (mask >= 8 * CSDS_MASK_SIZE || mask >= (int)(8 * sizeof(unsigned int))) {
+      error(
+          "Not enough available flags for all the fields. "
+          "Please reduce the number of output fields.");
+    }
+
     const char *name = list[i].name;
-    list[i].mask = 1 << mask;
+    list[i].mask = 1U << mask;
 
     /* Check if the field exists in the other particle type. */
     for (int j = i + 1; j < num_fields; j++) {
@@ -830,22 +845,18 @@ void csds_init_masks(struct csds_writer *log, const struct engine *e) {
                 name);
         }
 
-        list[j].mask = 1 << mask;
+        list[j].mask = 1U << mask;
       }
     }
     mask += 1;
   }
 
-  /* Check that we have enough available flags. */
-  if (mask >= 8 * CSDS_MASK_SIZE) {
-    error(
-        "Not enough available flags for all the fields. "
-        "Please reduce the number of output fields.");
-  }
-
   /* Save the data */
   size_t size_list = sizeof(struct csds_field) * num_fields;
   log->list_fields = (struct csds_field *)malloc(size_list);
+  if (log->list_fields == NULL) {
+    error("Failed to allocate memory for CSDS field list.");
+  }
   memcpy(log->list_fields, list, size_list);
 
   /* Update the pointers */
@@ -857,7 +868,7 @@ void csds_init_masks(struct csds_writer *log, const struct engine *e) {
   }
 
 #ifdef SWIFT_DEBUG_CHECKS
-  if (e->nodeID == 0) {
+  if ((e != NULL ? e->nodeID : engine_rank) == 0) {
     message("The CSDS contains the following masks:");
     for (int i = 0; i < log->total_number_fields; i++) {
       message("%20s:\t mask=%03u\t size=%zi", log->list_fields[i].name,
@@ -893,7 +904,13 @@ void csds_init(struct csds_writer *log, const struct engine *e,
       parser_get_opt_param_float(params, "CSDS:initial_buffer_size", 0.5) * 1e9;
   log->buffer_scale =
       parser_get_opt_param_float(params, "CSDS:buffer_scale", 10);
-  parser_get_param_string(params, "CSDS:basename", log->base_name);
+  char base_name[PARSER_MAX_LINE_SIZE];
+  parser_get_param_string(params, "CSDS:basename", base_name);
+  if (snprintf(log->base_name, CSDS_STRING_SIZE, "%s", base_name) >=
+      CSDS_STRING_SIZE) {
+    error("CSDS:basename '%s' is too long (max %d characters).", base_name,
+          CSDS_STRING_SIZE - 1);
+  }
 
   /* Initialize the list_fields */
   csds_init_masks(log, e);
@@ -958,14 +975,14 @@ void csds_write_file_header(struct csds_writer *log) {
   char *skip_unique_masks =
       csds_logfile_writer_get(logfile, sizeof(unsigned int), &file_offset);
 
-  /* write masks. */
-  // loop over all mask type.
+  /* Write unique masks and record their 0-based indices in the header table. */
+  unsigned int unique_masks[8 * sizeof(unsigned int)];
   unsigned int unique_mask = 0;
   for (int i = 0; i < log->total_number_fields; i++) {
     /* Check if the mask was not already written */
     int is_written = 0;
-    for (int j = 0; j < i; j++) {
-      if (log->list_fields[i].mask == log->list_fields[j].mask) {
+    for (unsigned int j = 0; j < unique_mask; j++) {
+      if (log->list_fields[i].mask == unique_masks[j]) {
         is_written = 1;
         break;
       }
@@ -975,15 +992,20 @@ void csds_write_file_header(struct csds_writer *log) {
       continue;
     }
 
+    if (unique_mask >= 8 * sizeof(unsigned int)) {
+      error("Too many unique CSDS masks (%u).", unique_mask);
+    }
+    unique_masks[unique_mask] = log->list_fields[i].mask;
     unique_mask += 1;
 
-    // mask name.
+    /* Mask name. */
     csds_write_data(logfile, &file_offset, CSDS_STRING_SIZE,
                     (const char *)&log->list_fields[i].name);
 
-    // mask size.
+    /* Mask size. */
+    const unsigned int field_size = (unsigned int)log->list_fields[i].size;
     csds_write_data(logfile, &file_offset, sizeof(unsigned int),
-                    (const char *)&log->list_fields[i].size);
+                    (const char *)&field_size);
   }
   memcpy(skip_unique_masks, &unique_mask, sizeof(unsigned int));
 
@@ -1002,10 +1024,12 @@ void csds_write_file_header(struct csds_writer *log) {
     for (int k = 0; k < number_fields; k++) {
       unsigned int current_mask = field[k].mask;
 
-      /* Find the index among all the fields. */
-      for (int m = 0; m < log->total_number_fields; m++) {
-        if (log->list_fields[m].mask == current_mask) {
-          csds_write_data(logfile, &file_offset, sizeof(int), (const char *)&m);
+      /* Find the 0-based index among the unique masks written to the header. */
+      for (unsigned int m = 0; m < unique_mask; m++) {
+        if (unique_masks[m] == current_mask) {
+          const int mask_index = (int)m;
+          csds_write_data(logfile, &file_offset, sizeof(int),
+                          (const char *)&mask_index);
           break;
         }
       }
@@ -1203,18 +1227,13 @@ int csds_read_timestamp(const struct csds_writer *log, integertime_t *t,
 void csds_struct_dump(const struct csds_writer *log, FILE *stream) {
   restart_write_blocks((void *)log, sizeof(struct csds_writer), 1, stream,
                        "csds", "csds");
-
-  /* Write the masks */
-  restart_write_blocks((void *)log->list_fields, sizeof(struct csds_field),
-                       log->total_number_fields, stream, "csds_masks",
-                       "csds_masks");
 }
 
 /**
  * @brief Restore a csds struct from the given FILE as a stream of
  * bytes.
  *
- * @param csds the struct
+ * @param log the struct
  * @param stream the file stream
  */
 void csds_struct_restore(struct csds_writer *log, FILE *stream) {
@@ -1222,20 +1241,25 @@ void csds_struct_restore(struct csds_writer *log, FILE *stream) {
   restart_read_blocks((void *)log, sizeof(struct csds_writer), 1, stream, NULL,
                       "csds");
 
-  /* Read the masks */
-  const struct csds_field *old_list_fields = log->list_fields;
-  log->list_fields = (struct csds_field *)malloc(sizeof(struct csds_field) *
-                                                 log->total_number_fields);
+  /* Save the dumped field counts to validate against the rebuilt field table.
+   */
+  const int dumped_total_fields = log->total_number_fields;
+  int dumped_number_fields[swift_type_count];
+  memcpy(dumped_number_fields, log->number_fields,
+         sizeof(dumped_number_fields));
 
-  restart_read_blocks((void *)log->list_fields, sizeof(struct csds_field),
-                      log->total_number_fields, stream, NULL, "csds_masks");
+  /* Re-initialize masks, field pointers, and conversion function pointers from
+   * the current binary instead of trusting deserialized pointers. */
+  log->list_fields = NULL;
+  csds_init_masks(log, /* e= */ NULL);
 
-  /* Restore the pointers */
-  for (int i = 0; i < swift_type_count; i++) {
-    if (log->field_pointers[i] == NULL) continue;
-
-    log->field_pointers[i] =
-        log->list_fields + (log->field_pointers[i] - old_list_fields);
+  if (log->total_number_fields != dumped_total_fields ||
+      memcmp(log->number_fields, dumped_number_fields,
+             sizeof(dumped_number_fields)) != 0) {
+    error(
+        "CSDS field layout does not match the restart file "
+        "(expected %d fields, found %d).",
+        dumped_total_fields, log->total_number_fields);
   }
 
   /* Restart the logfile. */

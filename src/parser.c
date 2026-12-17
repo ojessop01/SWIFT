@@ -49,18 +49,28 @@
 /* Alias of long long needed and used only for the preprocessor definitions */
 typedef long long longlong;
 
+/* Per-file state maintained while parsing a YAML parameter file. */
+struct parser_state {
+  int lineNumber;
+  int inSection;
+  int isFirstParam;
+  int sectionIndent;
+  char section[PARSER_MAX_LINE_SIZE];
+};
+
 /* Private functions. */
 static int is_empty(const char *str);
 static int count_indentation(const char *str);
-static void parse_line(char *line, struct swift_params *params);
-static void parse_value(char *line, struct swift_params *params);
-static void parse_section_param(char *line, int *isFirstParam,
-                                char *sectionName, struct swift_params *params);
+static void parse_line(char *line, struct swift_params *params,
+                       struct parser_state *state);
+static void parse_value(char *line, struct swift_params *params,
+                        struct parser_state *state);
+static void parse_section_param(char *line, struct swift_params *params,
+                                struct parser_state *state);
 static void find_duplicate_params(const struct swift_params *params,
-                                  const char *param_name);
+                                  const char *param_name, int lineNumber);
 static void find_duplicate_section(const struct swift_params *params,
-                                   const char *section_name);
-static int lineNumber = 0;
+                                   const char *section_name, int lineNumber);
 
 /**
  * @brief parse a YAML list of strings returning a set of pointers to
@@ -157,7 +167,11 @@ static int parse_quoted_strings(const char *line, char ***result) {
 void parser_init(const char *file_name, struct swift_params *params) {
   params->paramCount = 0;
   params->sectionCount = 0;
-  strcpy(params->fileName, file_name);
+  if (snprintf(params->fileName, PARSER_MAX_LINE_SIZE, "%s", file_name) >=
+      PARSER_MAX_LINE_SIZE) {
+    error("Parameter file name '%s' is too long (max %d characters).",
+          file_name, PARSER_MAX_LINE_SIZE - 1);
+  }
 }
 
 /**
@@ -173,20 +187,39 @@ void parser_read_file(const char *file_name, struct swift_params *params) {
   /* Line to parsed. */
   char line[PARSER_MAX_LINE_SIZE];
 
-  /* Initialise parameter count. */
+  /* Initialise parameter count and per-file parser state. */
   parser_init(file_name, params);
+
+  struct parser_state state;
+  state.lineNumber = 0;
+  state.inSection = 0;
+  state.isFirstParam = 1;
+  state.sectionIndent = 0;
+  state.section[0] = '\0';
 
   /* Check if parameter file exits. */
   if (file == NULL) {
     error("Error opening parameter file: %s", file_name);
   }
 
-  /* Read until the end of the file is reached.*/
-  while (!feof(file)) {
-    if (fgets(line, PARSER_MAX_LINE_SIZE, file) != NULL) {
-      lineNumber++;
-      parse_line(line, params);
+  /* Read until the end of the file is reached. */
+  while (fgets(line, PARSER_MAX_LINE_SIZE, file) != NULL) {
+    state.lineNumber++;
+    if (strchr(line, '\n') == NULL) {
+      int c = fgetc(file);
+      if (c != EOF && c != '\n') {
+        /* Discard overflow inside a comment; reject truncated non-comment
+         * lines so they are never split across two parse_line calls. */
+        if (strchr(line, PARSER_COMMENT_CHAR) == NULL) {
+          fclose(file);
+          error("Line %d in parameter file '%s' exceeds maximum length (%d).",
+                state.lineNumber, file_name, PARSER_MAX_LINE_SIZE - 1);
+        }
+        while ((c = fgetc(file)) != '\n' && c != EOF) {
+        }
+      }
     }
+    parse_line(line, params, &state);
   }
 
   fclose(file);
@@ -214,19 +247,33 @@ void parser_set_param(struct swift_params *params, const char *namevalue) {
   /* Name is part until second colon. */
   const char *p1 = strchr(namevalue, ':');
   if (p1 != NULL) {
+    const size_t sec_len = (size_t)(p1 - namevalue);
+    if (sec_len + 1 >= PARSER_MAX_LINE_SIZE) {
+      error("Section name in '%s' is too long (max %d characters).", namevalue,
+            PARSER_MAX_LINE_SIZE - 2);
+    }
 
     /* Section is first part until a colon. */
-    memcpy(section, namevalue, p1 - namevalue);
-    section[p1 - namevalue] = ':';
-    section[p1 - namevalue + 1] = '\0';
+    memcpy(section, namevalue, sec_len);
+    section[sec_len] = ':';
+    section[sec_len + 1] = '\0';
 
     const char *p2 = strchr(p1 + 1, ':');
     if (p2 != NULL) {
-      memcpy(name, namevalue, p2 - namevalue);
-      name[p2 - namevalue] = '\0';
+      const size_t name_len = (size_t)(p2 - namevalue);
+      if (name_len >= PARSER_MAX_LINE_SIZE) {
+        error("Parameter name in '%s' is too long (max %d characters).",
+              namevalue, PARSER_MAX_LINE_SIZE - 1);
+      }
+      memcpy(name, namevalue, name_len);
+      name[name_len] = '\0';
 
       /* Value is rest after second colon. */
       p2++;
+      if (strlen(p2) >= PARSER_MAX_LINE_SIZE) {
+        error("Parameter value in '%s' is too long (max %d characters).",
+              namevalue, PARSER_MAX_LINE_SIZE - 1);
+      }
       strcpy(value, p2);
     }
   }
@@ -258,20 +305,21 @@ void parser_set_param(struct swift_params *params, const char *namevalue) {
       }
     }
     if (newsection) {
+      if (params->sectionCount >= PARSER_MAX_NO_OF_SECTIONS)
+        error("Too many sections, current maximum is %d.",
+              PARSER_MAX_NO_OF_SECTIONS);
       strcpy(params->section[params->sectionCount].name, section);
       params->sectionCount++;
-      if (params->sectionCount == PARSER_MAX_NO_OF_SECTIONS)
-        error("Too many sections, current maximum is %d.",
-              params->sectionCount);
     }
 
+    if (params->paramCount >= PARSER_MAX_NO_OF_PARAMS)
+      error("Too many parameters, current maximum is %d.",
+            PARSER_MAX_NO_OF_PARAMS);
     strcpy(params->data[params->paramCount].name, name);
     strcpy(params->data[params->paramCount].value, value);
     params->data[params->paramCount].used = 0;
     params->data[params->paramCount].is_default = 0;
     params->paramCount++;
-    if (params->paramCount == PARSER_MAX_NO_OF_PARAMS)
-      error("Too many parameters, current maximum is %d.", params->paramCount);
   }
 }
 
@@ -322,7 +370,7 @@ static int is_empty(const char *str) {
  */
 
 static void find_duplicate_params(const struct swift_params *params,
-                                  const char *param_name) {
+                                  const char *param_name, int lineNumber) {
   for (int i = 0; i < params->paramCount; i++) {
     if (!strcmp(param_name, params->data[i].name)) {
       error("Invalid line:%d '%s', parameter is a duplicate.", lineNumber,
@@ -336,10 +384,11 @@ static void find_duplicate_params(const struct swift_params *params,
  *
  * @param params Structure that holds the parameters
  * @param section_name Name of section to be searched for
+ * @param lineNumber Current line number in the parameter file
  */
 
 static void find_duplicate_section(const struct swift_params *params,
-                                   const char *section_name) {
+                                   const char *section_name, int lineNumber) {
   for (int i = 0; i < params->sectionCount; i++) {
     if (!strcmp(section_name, params->section[i].name)) {
       error("Invalid line:%d '%s', section is a duplicate.", lineNumber,
@@ -352,9 +401,11 @@ static void find_duplicate_section(const struct swift_params *params,
  *
  * @param line Line to be parsed.
  * @param params Structure to be populated from file.
+ * @param state Per-file parser state.
  */
 
-static void parse_line(char *line, struct swift_params *params) {
+static void parse_line(char *line, struct swift_params *params,
+                       struct parser_state *state) {
   /* Parse line if it doesn't begin with a comment. */
   if (line[0] != PARSER_COMMENT_CHAR) {
     char trim_line[PARSER_MAX_LINE_SIZE];
@@ -363,12 +414,14 @@ static void parse_line(char *line, struct swift_params *params) {
 
     /* Remove comments at the end of a line. */
     token = strtok(line, PARSER_COMMENT_STRING);
+    if (token == NULL) return;
     strcpy(tmp_str, token);
 
     /* Check if the line is just white space. */
     if (!is_empty(tmp_str)) {
       /* Trim '\n' characters from string. */
       token = strtok(tmp_str, "\n");
+      if (token == NULL) return;
       strcpy(trim_line, token);
 
       /* Check if the line contains a value and parse it. */
@@ -378,12 +431,12 @@ static void parse_line(char *line, struct swift_params *params) {
         char no_space_line[PARSER_MAX_LINE_SIZE];
         strcpy(no_space_line, trim_trailing(trim_line));
 
-        parse_value(no_space_line, params);
+        parse_value(no_space_line, params, state);
       }
-      /* Check for invalid lines,not including the start and end of file. */
-      else if (!strcmp(trim_line, PARSER_START_OF_FILE) &&
-               !strcmp(trim_line, PARSER_END_OF_FILE)) {
-        error("Invalid line:%d '%s'.", lineNumber, trim_line);
+      /* Check for invalid lines, not including the start and end of file. */
+      else if (strcmp(trim_trailing(trim_line), PARSER_START_OF_FILE) != 0 &&
+               strcmp(trim_trailing(trim_line), PARSER_END_OF_FILE) != 0) {
+        error("Invalid line:%d '%s'.", state->lineNumber, trim_line);
       }
     }
   }
@@ -394,34 +447,42 @@ static void parse_line(char *line, struct swift_params *params) {
  *
  * @param line Line containing the parameter
  * @param params Structure to be written to
+ * @param state Per-file parser state.
  *
  */
 
-static void parse_value(char *line, struct swift_params *params) {
-  static int inSection = 0;
-  static char section[PARSER_MAX_LINE_SIZE]; /* Keeps track of current section
-                                                name. */
-  static int isFirstParam = 1;
+static void parse_value(char *line, struct swift_params *params,
+                        struct parser_state *state) {
   char tmpStr[PARSER_MAX_LINE_SIZE];
   char tmpSectionName[PARSER_MAX_LINE_SIZE];
 
   char *token;
 
   /* Check that standalone parameters have correct indentation. */
-  if (!inSection && line[0] == ' ') {
+  if (!state->inSection && (line[0] == ' ' || line[0] == '\t')) {
     error(
         "Invalid line:%d '%s', standalone parameter defined with incorrect "
         "indentation.",
-        lineNumber, line);
+        state->lineNumber, line);
   }
 
   /* Check that it is a parameter inside a section.*/
   if (line[0] == ' ' || line[0] == '\t') {
-    parse_section_param(line, &isFirstParam, section, params);
+    parse_section_param(line, params, state);
   } else {
+    /* Reject lines with no key before ':'. */
+    if (line[0] == PARSER_VALUE_CHAR) {
+      error("Invalid line:%d '%s', missing parameter or section name.",
+            state->lineNumber, line);
+    }
+
     /* It is the start of a new section or standalone parameter.
      * Take first token as the parameter name. */
     token = strtok(line, ":\t");
+    if (token == NULL || is_empty(token)) {
+      error("Invalid line:%d '%s', missing parameter or section name.",
+            state->lineNumber, line);
+    }
     strcpy(tmpStr, trim_trailing(token));
 
     /* Take second token as the parameter value. */
@@ -430,37 +491,48 @@ static void parse_value(char *line, struct swift_params *params) {
     /* If second token is NULL or empty then the line must be a section
      * heading. */
     if (token == NULL || strlen(token) == 0) {
-      strcpy(tmpSectionName, tmpStr);
-      strcat(tmpSectionName, PARSER_VALUE_STRING);
+      if (snprintf(tmpSectionName, PARSER_MAX_LINE_SIZE, "%s%s", tmpStr,
+                   PARSER_VALUE_STRING) >= PARSER_MAX_LINE_SIZE) {
+        error("Section name '%s' is too long (max %d characters).", tmpStr,
+              PARSER_MAX_LINE_SIZE - 2);
+      }
 
       /* Check for duplicate section name. */
-      find_duplicate_section(params, tmpSectionName);
+      find_duplicate_section(params, tmpSectionName, state->lineNumber);
 
       /* Check for duplicate standalone parameter name used as a section name.
        */
-      find_duplicate_params(params, tmpStr);
+      find_duplicate_params(params, tmpStr, state->lineNumber);
 
-      strcpy(section, tmpSectionName);
-      strcpy(params->section[params->sectionCount].name, tmpSectionName);
-      if (params->sectionCount == PARSER_MAX_NO_OF_SECTIONS - 1) {
+      if (params->sectionCount >= PARSER_MAX_NO_OF_SECTIONS) {
         error(
             "Maximal number of sections in parameter file reached. Aborting !");
-      } else {
-        params->sectionCount++;
       }
-      inSection = 1;
-      isFirstParam = 1;
+      strcpy(state->section, tmpSectionName);
+      strcpy(params->section[params->sectionCount].name, tmpSectionName);
+      params->sectionCount++;
+      state->inSection = 1;
+      state->isFirstParam = 1;
     } else {
       /* Create string with standalone parameter name appended with ":" to aid
        * duplicate search as section names are stored with ":" at the end.*/
-      strcpy(tmpSectionName, tmpStr);
-      strcat(tmpSectionName, PARSER_VALUE_STRING);
+      if (snprintf(tmpSectionName, PARSER_MAX_LINE_SIZE, "%s%s", tmpStr,
+                   PARSER_VALUE_STRING) >= PARSER_MAX_LINE_SIZE) {
+        error("Parameter name '%s' is too long (max %d characters).", tmpStr,
+              PARSER_MAX_LINE_SIZE - 2);
+      }
 
       /* Check for duplicate parameter name. */
-      find_duplicate_params(params, tmpStr);
+      find_duplicate_params(params, tmpStr, state->lineNumber);
 
       /* Check for duplicate section name used as standalone parameter name. */
-      find_duplicate_section(params, tmpSectionName);
+      find_duplicate_section(params, tmpSectionName, state->lineNumber);
+
+      if (params->paramCount >= PARSER_MAX_NO_OF_PARAMS) {
+        error(
+            "Maximal number of parameters in parameter file reached. Aborting "
+            "!");
+      }
 
       /* Must be a standalone parameter so no need to prefix name with a
        * section. */
@@ -468,15 +540,9 @@ static void parse_value(char *line, struct swift_params *params) {
       strcpy(params->data[params->paramCount].value, token);
       params->data[params->paramCount].used = 0;
       params->data[params->paramCount].is_default = 0;
-      if (params->paramCount == PARSER_MAX_NO_OF_PARAMS - 1) {
-        error(
-            "Maximal number of parameters in parameter file reached. Aborting "
-            "!");
-      } else {
-        params->paramCount++;
-      }
-      inSection = 0;
-      isFirstParam = 1;
+      params->paramCount++;
+      state->inSection = 0;
+      state->isFirstParam = 1;
     }
   }
 }
@@ -486,32 +552,42 @@ static void parse_value(char *line, struct swift_params *params) {
  *structure.
  *
  * @param line Line containing the parameter
- * @param isFirstParam Shows if the first parameter of a section has been found
- * @param sectionName String containing the current section name
  * @param params Structure to be written to
+ * @param state Per-file parser state.
  *
  */
 
-static void parse_section_param(char *line, int *isFirstParam,
-                                char *sectionName,
-                                struct swift_params *params) {
-  static int sectionIndent = 0;
+static void parse_section_param(char *line, struct swift_params *params,
+                                struct parser_state *state) {
   char tmpStr[PARSER_MAX_LINE_SIZE];
   char paramName[PARSER_MAX_LINE_SIZE];
   char *token;
 
   /* Count indentation of each parameter and check that it
    * is consistent with the first parameter in the section. */
-  if (*isFirstParam) {
-    sectionIndent = count_indentation(line);
-    *isFirstParam = 0;
-  } else if (count_indentation(line) != sectionIndent) {
+  if (state->isFirstParam) {
+    state->sectionIndent = count_indentation(line);
+    state->isFirstParam = 0;
+  } else if (count_indentation(line) != state->sectionIndent) {
     error("Invalid line:%d '%s', parameter has incorrect indentation.",
-          lineNumber, line);
+          state->lineNumber, line);
+  }
+
+  /* Reject lines with no key before ':'. */
+  const char *first_non_ws = line;
+  while (*first_non_ws == ' ' || *first_non_ws == '\t') first_non_ws++;
+  if (*first_non_ws == PARSER_VALUE_CHAR || *first_non_ws == '\0') {
+    error("Invalid line:%d '%s', missing parameter name.", state->lineNumber,
+          line);
   }
 
   /* Take first token as the parameter name and trim leading white space. */
-  token = trim_both(strtok(line, ":\t"));
+  token = strtok(line, ":\t");
+  if (token == NULL || is_empty(token)) {
+    error("Invalid line:%d '%s', missing parameter name.", state->lineNumber,
+          line);
+  }
+  token = trim_both(token);
   strcpy(tmpStr, token);
 
   /* Take second token as the parameter value. */
@@ -519,13 +595,13 @@ static void parse_section_param(char *line, int *isFirstParam,
 
   /* Prefix the parameter name with its section name and
    * copy it into the parameter structure. */
-  if (snprintf(paramName, PARSER_MAX_LINE_SIZE, "%s%s", sectionName, tmpStr) >=
-      PARSER_MAX_LINE_SIZE)
-    error("Parameter name '%s%s' is too long (max %d characters).", sectionName,
-          tmpStr, PARSER_MAX_LINE_SIZE - 1);
+  if (snprintf(paramName, PARSER_MAX_LINE_SIZE, "%s%s", state->section,
+               tmpStr) >= PARSER_MAX_LINE_SIZE)
+    error("Parameter name '%s%s' is too long (max %d characters).",
+          state->section, tmpStr, PARSER_MAX_LINE_SIZE - 1);
 
   /* Check for duplicate parameter name. */
-  find_duplicate_params(params, paramName);
+  find_duplicate_params(params, paramName, state->lineNumber);
 
   /* Choke on invalid input */
   if (token == NULL)
@@ -534,15 +610,14 @@ static void parse_section_param(char *line, int *isFirstParam,
         "string.",
         paramName);
 
+  if (params->paramCount >= PARSER_MAX_NO_OF_PARAMS) {
+    error("Maximal number of parameters in parameter file reached. Aborting !");
+  }
   strcpy(params->data[params->paramCount].name, paramName);
   strcpy(params->data[params->paramCount].value, token);
   params->data[params->paramCount].used = 0;
   params->data[params->paramCount].is_default = 0;
-  if (params->paramCount == PARSER_MAX_NO_OF_PARAMS - 1) {
-    error("Maximal number of parameters in parameter file reached. Aborting !");
-  } else {
-    params->paramCount++;
-  }
+  params->paramCount++;
 }
 
 /**
@@ -575,11 +650,19 @@ int parser_does_param_exist(struct swift_params *params, const char *name) {
     for (int i = 0; i < params->paramCount; i++) {                             \
       if (strcmp(name, params->data[i].name) == 0) {                           \
         /* Check that exactly one number is parsed, capture junk. */           \
-        if (sscanf(params->data[i].value, " " FMT "%s ", result, str) != 1) {  \
-          error("Tried parsing " DESC                                          \
-                " '%s' but found '%s' with "                                   \
-                "illegal trailing characters '%s'.",                           \
-                params->data[i].name, params->data[i].value, str);             \
+        str[0] = '\0';                                                         \
+        const int nread =                                                      \
+            sscanf(params->data[i].value, " " FMT "%s ", result, str);         \
+        if (nread != 1) {                                                      \
+          if (nread == 2) {                                                    \
+            error("Tried parsing " DESC                                        \
+                  " '%s' but found '%s' with "                                 \
+                  "illegal trailing characters '%s'.",                         \
+                  params->data[i].name, params->data[i].value, str);           \
+          } else {                                                             \
+            error("Tried parsing " DESC " '%s' but found '%s'.",               \
+                  params->data[i].name, params->data[i].value);                \
+          }                                                                    \
         }                                                                      \
         /* Ensure same behavior if called multiple times for same parameter */ \
         if (params->data[i].is_default && def == NULL)                         \
@@ -604,14 +687,17 @@ int parser_does_param_exist(struct swift_params *params, const char *name) {
   }
 
 // Set a parameter to a value and save for dumping.
-#define PARSER_SAVE_VALUE(PREFIX, TYPE, FMT)                      \
-  static void save_param_##PREFIX(struct swift_params *params,    \
-                                  const char *name, TYPE value) { \
-    char str[PARSER_MAX_LINE_SIZE];                               \
-    sprintf(str, "%s:" FMT, name, value);                         \
-    parser_set_param(params, str);                                \
-    params->data[params->paramCount - 1].used = 1;                \
-    params->data[params->paramCount - 1].is_default = 0;          \
+#define PARSER_SAVE_VALUE(PREFIX, TYPE, FMT)                           \
+  static void save_param_##PREFIX(struct swift_params *params,         \
+                                  const char *name, TYPE value) {      \
+    char str[PARSER_MAX_LINE_SIZE];                                    \
+    if (snprintf(str, PARSER_MAX_LINE_SIZE, "%s:" FMT, name, value) >= \
+        PARSER_MAX_LINE_SIZE) {                                        \
+      error("Default value for parameter '%s' is too long.", name);    \
+    }                                                                  \
+    parser_set_param(params, str);                                     \
+    params->data[params->paramCount - 1].used = 1;                     \
+    params->data[params->paramCount - 1].is_default = 0;               \
   }
 
 /* Instantiations. */
@@ -862,8 +948,8 @@ void parser_get_opt_param_string(struct swift_params *params, const char *name,
                                                                       \
         /* Strip off [], if present. */                               \
         if (cp[0] == '[') cp++;                                       \
-        int l = strlen(cp);                                           \
-        if (cp[l - 1] == ']') cp[l - 1] = '\0';                       \
+        size_t l = strlen(cp);                                        \
+        if (l > 0 && cp[l - 1] == ']') cp[l - 1] = '\0';              \
         cp = trim_both(cp);                                           \
                                                                       \
         /* Format that captures spaces and trailing junk. */          \
@@ -876,11 +962,19 @@ void parser_get_opt_param_string(struct swift_params *params, const char *name,
         for (int k = 0; k < nval; k++) {                              \
           if (p != NULL) {                                            \
             TYPE tmp_value;                                           \
-            if (sscanf(p, fmt, &tmp_value, str) != 1) {               \
-              error("Tried parsing " DESC                             \
-                    " '%s' but found '%s' with "                      \
-                    "illegal " DESC " characters '%s'.",              \
-                    name, p, str);                                    \
+            str[0] = '\0';                                            \
+            const int nread = sscanf(p, fmt, &tmp_value, str);        \
+            if (nread != 1) {                                         \
+              if (nread == 2) {                                       \
+                error("Tried parsing " DESC                           \
+                      " '%s' but found '%s' with "                    \
+                      "illegal " DESC " characters '%s'.",            \
+                      name, p, str);                                  \
+              } else {                                                \
+                error("Tried parsing " DESC                           \
+                      " '%s' but found invalid value '%s'.",          \
+                      name, p);                                       \
+              }                                                       \
             }                                                         \
             if (params->data[i].is_default && tmp_value != values[k]) \
               error(                                                  \
@@ -913,10 +1007,26 @@ void parser_get_opt_param_string(struct swift_params *params, const char *name,
       struct swift_params *params, const char *name, int nval, TYPE *values) { \
     /* Save values against the parameter. */                                   \
     char str[PARSER_MAX_LINE_SIZE];                                            \
-    int k = sprintf(str, "%s: [", name);                                       \
-    for (int i = 0; i < nval - 1; i++)                                         \
-      k += sprintf(&str[k], FMT ", ", values[i]);                              \
-    sprintf(&str[k], FMT "]", values[nval - 1]);                               \
+    int k = snprintf(str, PARSER_MAX_LINE_SIZE, "%s: [", name);                \
+    if (k < 0 || k >= PARSER_MAX_LINE_SIZE)                                    \
+      error("Default array parameter '%s' is too long.", name);                \
+    for (int i = 0; i < nval - 1; i++) {                                       \
+      int n =                                                                  \
+          snprintf(&str[k], PARSER_MAX_LINE_SIZE - k, FMT ", ", values[i]);    \
+      if (n < 0 || k + n >= PARSER_MAX_LINE_SIZE)                              \
+        error("Default array parameter '%s' is too long.", name);              \
+      k += n;                                                                  \
+    }                                                                          \
+    if (nval > 0) {                                                            \
+      int n = snprintf(&str[k], PARSER_MAX_LINE_SIZE - k, FMT "]",             \
+                       values[nval - 1]);                                      \
+      if (n < 0 || k + n >= PARSER_MAX_LINE_SIZE)                              \
+        error("Default array parameter '%s' is too long.", name);              \
+    } else {                                                                   \
+      int n = snprintf(&str[k], PARSER_MAX_LINE_SIZE - k, "]");                \
+      if (n < 0 || k + n >= PARSER_MAX_LINE_SIZE)                              \
+        error("Default array parameter '%s' is too long.", name);              \
+    }                                                                          \
     parser_set_param(params, str);                                             \
     params->data[params->paramCount - 1].used = 1;                             \
     params->data[params->paramCount - 1].is_default = 0;                       \
@@ -1136,8 +1246,8 @@ static int get_string_array(struct swift_params *params, const char *name,
 
       /* Strip off [], if present. */
       if (cp[0] == '[') cp++;
-      int l = strlen(cp);
-      if (cp[l - 1] == ']') cp[l - 1] = '\0';
+      size_t l = strlen(cp);
+      if (l > 0 && cp[l - 1] == ']') cp[l - 1] = '\0';
       cp = trim_both(cp);
 
       *nval = parse_quoted_strings(cp, values);
@@ -1192,18 +1302,32 @@ int parser_get_opt_param_string_array(struct swift_params *params,
    * single quotes in value and use if not found, otherwise use double
    * quotes. We don't support having both in a string. */
   char cpy[PARSER_MAX_LINE_SIZE];
-  int k = sprintf(cpy, "%s: [", name);
-  int i = 0;
-  for (i = 0; i < ndef - 1; i++) {
+  int k = snprintf(cpy, PARSER_MAX_LINE_SIZE, "%s: [", name);
+  if (k < 0 || k >= PARSER_MAX_LINE_SIZE)
+    error("Default string array parameter '%s' is too long.", name);
+  for (int i = 0; i < ndef - 1; i++) {
+    int n;
     if (strchr(def[i], '\'') == 0)
-      k += sprintf(&cpy[k], "'%s', ", def[i]);
+      n = snprintf(&cpy[k], PARSER_MAX_LINE_SIZE - k, "'%s', ", def[i]);
     else
-      k += sprintf(&cpy[k], "\"%s\", ", def[i]);
+      n = snprintf(&cpy[k], PARSER_MAX_LINE_SIZE - k, "\"%s\", ", def[i]);
+    if (n < 0 || k + n >= PARSER_MAX_LINE_SIZE)
+      error("Default string array parameter '%s' is too long.", name);
+    k += n;
   }
-  if (strchr(def[i], '\'') == 0)
-    sprintf(&cpy[k], "'%s']", def[i]);
-  else
-    sprintf(&cpy[k], "\"%s\"]", def[i]);
+  if (ndef > 0) {
+    int n;
+    if (strchr(def[ndef - 1], '\'') == 0)
+      n = snprintf(&cpy[k], PARSER_MAX_LINE_SIZE - k, "'%s']", def[ndef - 1]);
+    else
+      n = snprintf(&cpy[k], PARSER_MAX_LINE_SIZE - k, "\"%s\"]", def[ndef - 1]);
+    if (n < 0 || k + n >= PARSER_MAX_LINE_SIZE)
+      error("Default string array parameter '%s' is too long.", name);
+  } else {
+    int n = snprintf(&cpy[k], PARSER_MAX_LINE_SIZE - k, "]");
+    if (n < 0 || k + n >= PARSER_MAX_LINE_SIZE)
+      error("Default string array parameter '%s' is too long.", name);
+  }
   parser_set_param(params, cpy);
   params->data[params->paramCount - 1].is_default = 1;
   params->data[params->paramCount - 1].used = 1;
@@ -1300,6 +1424,7 @@ void parser_write_params_to_file(const struct swift_params *params,
         if (strchr(params->data[i].name, PARSER_VALUE_CHAR)) {
           strcpy(param_name, params->data[i].name);
           token = strtok(param_name, PARSER_VALUE_STRING);
+          if (token == NULL) continue;
           strcpy(section, token);
           strcat(section, PARSER_VALUE_STRING);
 
@@ -1313,6 +1438,7 @@ void parser_write_params_to_file(const struct swift_params *params,
             /* Remove white space from parameter name and write it to the
              * file. */
             token = trim_both(strtok(NULL, "#\n"));
+            if (token == NULL) continue;
             fprintf(file, "  %s%c %s\n", token, PARSER_VALUE_CHAR,
                     params->data[i].value);
             written[i] = 1;
@@ -1398,9 +1524,11 @@ int parser_get_section_id(const struct swift_params *params, const char *name) {
 
   for (int section_id = 0; section_id < params->sectionCount; section_id++) {
     /* Get the name of current section, *without* a trailing colon */
-    char section_name[FIELD_BUFFER_SIZE];
+    char section_name[PARSER_MAX_LINE_SIZE];
     strcpy(section_name, params->section[section_id].name);
-    section_name[strlen(section_name) - 1] = 0;
+    const size_t len = strlen(section_name);
+    if (len > 0 && section_name[len - 1] == PARSER_VALUE_CHAR)
+      section_name[len - 1] = '\0';
 
     if (strcmp(section_name, name) == 0) return section_id;
   }

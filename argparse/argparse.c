@@ -12,6 +12,7 @@
 /* System includes */
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,36 +79,50 @@ static int argparse_getvalue(struct argparse *self,
         argparse_error(self, opt, "requires a value", flags);
       }
       break;
-    case ARGPARSE_OPT_INTEGER:
+    case ARGPARSE_OPT_INTEGER: {
+      const char *arg = NULL;
       errno = 0;
       if (self->optvalue) {
-        *(int *)opt->value = strtol(self->optvalue, (char **)&s, 0);
+        arg = self->optvalue;
         self->optvalue = NULL;
       } else if (self->argc > 1) {
         self->argc--;
-        *(int *)opt->value = strtol(*++self->argv, (char **)&s, 0);
+        arg = *++self->argv;
       } else {
         argparse_error(self, opt, "requires a value", flags);
+        return 0;
       }
+      const long val = strtol(arg, (char **)&s, 0);
       if (errno) argparse_error(self, opt, strerror(errno), flags);
-      if (s[0] != '\0')
+      if (s == arg || s[0] != '\0')
         argparse_error(self, opt, "expects an integer value", flags);
+#if LONG_MAX > INT_MAX || LONG_MIN < INT_MIN
+      if (val < INT_MIN || val > INT_MAX)
+        argparse_error(self, opt, strerror(ERANGE), flags);
+#endif
+      *(int *)opt->value = (int)val;
       break;
-    case ARGPARSE_OPT_FLOAT:
+    }
+    case ARGPARSE_OPT_FLOAT: {
+      const char *arg = NULL;
       errno = 0;
       if (self->optvalue) {
-        *(float *)opt->value = strtof(self->optvalue, (char **)&s);
+        arg = self->optvalue;
         self->optvalue = NULL;
       } else if (self->argc > 1) {
         self->argc--;
-        *(float *)opt->value = strtof(*++self->argv, (char **)&s);
+        arg = *++self->argv;
       } else {
         argparse_error(self, opt, "requires a value", flags);
+        return 0;
       }
+      const float val = strtof(arg, (char **)&s);
       if (errno) argparse_error(self, opt, strerror(errno), flags);
-      if (s[0] != '\0')
+      if (s == arg || s[0] != '\0')
         argparse_error(self, opt, "expects a numerical value", flags);
+      *(float *)opt->value = val;
       break;
+    }
     default:
       assert(0);
   }
