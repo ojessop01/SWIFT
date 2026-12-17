@@ -1868,8 +1868,9 @@ __attribute__((always_inline)) INLINE static struct task *cell_get_recv(
  * @param dim spatial extent.
  * @param iwidth inverse of top cell width
  */
-__attribute__((always_inline)) INLINE void cell_assign_top_level_cell_index(
-    struct cell *c, int cdim[3], double dim[3], double iwidth[3]) {
+__attribute__((always_inline)) INLINE static void
+cell_assign_top_level_cell_index(struct cell *c, int cdim[3], double dim[3],
+                                 double iwidth[3]) {
 
 #if defined(SWIFT_DEBUG_CHECKS) || defined(SWIFT_CELL_GRAPH)
   if (c->depth != 0) {
