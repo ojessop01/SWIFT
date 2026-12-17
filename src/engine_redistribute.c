@@ -158,6 +158,8 @@ static void *engine_do_redistribute(const char *label, int *counts, char *parts,
         NULL)
       error("Failed to allocate MPI request list.");
 
+    /* Heap-allocate MPI_Status array (avoids stack VLA scaling with nr_nodes)
+     * and use size_t for chunk/matrix offsets to avoid 32-bit int overflow. */
     MPI_Status *stats;
     if ((stats = (MPI_Status *)malloc(sizeof(MPI_Status) * 2 * nr_nodes)) ==
         NULL)
@@ -726,6 +728,8 @@ void engine_redistribute(struct engine *e) {
         s->bparts[-s->gparts[nr_gparts].id_or_neg_offset].gpart =
             &s->gparts[nr_gparts];
       } else if (s->gparts[nr_gparts].type == swift_type_sink) {
+        /* Update back-pointer of the gpart swapped to slot nr_gparts (not
+         * nr_sinks). */
         s->sinks[-s->gparts[nr_gparts].id_or_neg_offset].gpart =
             &s->gparts[nr_gparts];
       }

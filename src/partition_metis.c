@@ -805,6 +805,8 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
     return;
   }
 
+  /* Duplicate communicator only after the nregions == 1 early return, and
+   * release it with MPI_Comm_free() before returning. */
   int res;
   MPI_Comm comm;
   res = MPI_Comm_dup(MPI_COMM_WORLD, &comm);
@@ -1074,7 +1076,9 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
       error("Inconsistent local edge count (xadj=%d, offsets=%d)", nedge,
             nedge_local);
 
-    /* Receive remaining graph data from rank 0. */
+    /* Receive remaining graph data from rank 0 into contiguous reqs[0..nreq-1]
+     * slots so MPI_Waitall(nreq, ...) waits on every posted receive even when
+     * optional weight arrays are NULL. */
     int nreq = 0;
     res = MPI_Irecv(adjncy, nedge, IDX_T, 0, 1, comm, &reqs[nreq++]);
     if (res == MPI_SUCCESS && weights_e != NULL)

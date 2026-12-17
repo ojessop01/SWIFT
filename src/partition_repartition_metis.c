@@ -195,6 +195,8 @@ static void partition_gather_weights(void *map_data, int num_elements,
                * can overflow int, so take care. */
               int dti = num_time_bins - get_time_bin(ci->hydro.ti_end_min);
               int dtj = num_time_bins - get_time_bin(cj->hydro.ti_end_min);
+              /* Clamp bin difference to [0, 62] and shift 1ULL to avoid signed
+               * 32-bit shift UB when num_time_bins > 31. */
               if (dti < 0) dti = 0;
               if (dti > 62) dti = 62;
               if (dtj < 0) dtj = 0;
@@ -243,6 +245,8 @@ static void repart_edge_metis(int vweights, int eweights, int timebins,
   /* Allocate and compute edge info once */
   int *cell_edge_offsets = (int *)malloc(sizeof(int) * (nr_cells + 1));
   if (cell_edge_offsets == NULL) error("Failed to allocate cell_edge_offsets");
+  /* Use s->periodic (matching partition_pick_{par,}metis) so non-periodic
+   * runs do not allocate and leave trailing adjncy entries uninitialised. */
   int nadjcny = partition_count_edges(s, s->periodic, 0, cell_edge_offsets);
 
   /* Allocate and fill the adjncy indexing array defining the graph of
@@ -387,6 +391,8 @@ static void repart_edge_metis(int vweights, int eweights, int timebins,
 
   /* Balance edges and vertices when the edge weights are timebins, as these
    * have no reason to have equivalent scales, we use an equipartition. */
+  /* Require both vertex and edge weights and guard zero sums before
+   * rescaling. */
   if (timebins && vweights && eweights) {
 
     /* Make sums the same. */
@@ -536,6 +542,8 @@ static void repart_memory_metis(struct repartition *repartition, int nodeID,
   /* Allocate and compute edge info once */
   int *cell_edge_offsets = (int *)malloc(sizeof(int) * (s->nr_cells + 1));
   if (cell_edge_offsets == NULL) error("Failed to allocate cell_edge_offsets");
+  /* Use s->periodic (matching partition_pick_{par,}metis) so non-periodic
+   * runs do not allocate and leave trailing adjncy entries uninitialised. */
   int nadjcny = partition_count_edges(s, s->periodic, 0, cell_edge_offsets);
 
   /* Add the volume weights as a second balance constraint, if requested.

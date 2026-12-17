@@ -321,6 +321,8 @@ void engine_repartition_trigger(struct engine *e) {
 
       /* Gather it together with the CPU times used by the tasks in the last
        * step (and the deadtime fraction, for output). */
+      /* Guard against wallclock_time == 0 and heap-allocate timemems on rank 0
+       * only (avoids large stack VLA at high rank counts). */
       const double deadfrac =
           e->wallclock_time > 0.f
               ? e->local_deadtime / (e->nr_threads * e->wallclock_time)
@@ -767,6 +769,7 @@ void engine_exchange_proxy_multipoles(struct engine *e) {
 
   /* Free everything */
   free(stats);
+  /* Match swift_memalign() allocations with swift_free(). */
   swift_free("send_gravity_tensors", buffer_send);
   swift_free("recv_gravity_tensors", buffer_recv);
   free(requests);

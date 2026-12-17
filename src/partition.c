@@ -754,7 +754,8 @@ int partition_space_to_space(double *oldh, double *oldcdim, int *oldnodeIDs,
     for (int j = 0; j < s->cdim[1]; j++) {
       for (int k = 0; k < s->cdim[2]; k++) {
 
-        /* Scale new cell centres to old cell indices. */
+        /* Map each new cell centre ((i + 0.5) * width_new) into the old grid
+         * (oldh = width_old), clamping to [0, oldcdim - 1]. */
         const int ii =
             min((int)((i + 0.5) * s->width[0] / oldh[0]), (int)oldcdim[0] - 1);
         const int jj =

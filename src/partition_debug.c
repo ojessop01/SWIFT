@@ -58,6 +58,8 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
   int timebins = mydata->timebins;
   int vweights = mydata->vweights;
   int use_ticks = mydata->use_ticks;
+  /* Use the actual CSR edge count (xadj[nr_cells]) rather than hardcoded
+   * 26 * nr_cells so non-periodic graphs are handled without OOB access. */
   int nadjcny = xadj[nr_cells];
 
   struct cell *cells = mydata->cells;
@@ -197,6 +199,8 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
                * can overflow int, so take care. */
               int dti = num_time_bins - get_time_bin(ci->hydro.ti_end_min);
               int dtj = num_time_bins - get_time_bin(cj->hydro.ti_end_min);
+              /* Clamp bin difference to [0, 62] and use 64-bit unsigned shift
+               * (num_time_bins can exceed 31). */
               if (dti < 0) dti = 0;
               if (dti > 62) dti = 62;
               if (dtj < 0) dtj = 0;
