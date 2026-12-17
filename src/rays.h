@@ -108,6 +108,7 @@ __attribute__((always_inline)) INLINE static float ray_arclength(
   const double sine_theta = sin(delta_theta / 2.0);
   const double sine_phi = sin(delta_phi / 2.0);
 
+  /* Clamp haversine radicand to [0, 1] against floating-point rounding > 1. */
   const double haversine =
       sine_theta * sine_theta +
       cos(theta_1) * cos(theta_2) * sine_phi * sine_phi;

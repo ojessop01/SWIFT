@@ -840,6 +840,8 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
   /* Below we compute energy required to have a feedback event(s)
    * Note that we have subtracted the particles we swallowed from the ngb_mass
    * and num_ngbs accumulators. */
+  /* Guard against zero remaining neighbours after swallowing all gas in the
+   * kernel (avoids division by num_ngbs == 0 below). */
   if (bp->num_ngbs <= 0 || bp->ngb_mass <= 0.f) {
     bp->dt_heat = FLT_MAX;
     bp->to_distribute.AGN_number_of_energy_injections = 0;

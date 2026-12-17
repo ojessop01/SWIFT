@@ -766,6 +766,7 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
 
       const float log10_u_EOS_max_cgs =
           log10f(u_EOS_max * cooling->internal_energy_to_cgs + FLT_MIN);
+      /* Pass actual log10(u_cgs) rather than literal 0 to subgrid equilibrium. */
       const double log10_gas_u_cgs =
           log10(gas_u_phys * cooling->internal_energy_to_cgs + FLT_MIN);
 
@@ -922,6 +923,8 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
   /* Below we compute energy required to have a feedback event(s)
    * Note that we have subtracted the particles we swallowed from the ngb_mass
    * and num_ngbs accumulators. */
+  /* Guard against zero remaining neighbours after swallowing all gas in the
+   * kernel (avoids division by num_ngbs == 0 below). */
   if (bp->num_ngbs <= 0 || bp->ngb_mass <= 0.f) {
     bp->dt_heat = FLT_MAX;
     bp->to_distribute.AGN_number_of_energy_injections = 0;
