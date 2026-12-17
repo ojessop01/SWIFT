@@ -75,11 +75,10 @@ INLINE static void convert_P(const struct engine *e, const struct part *p,
 
 INLINE static void convert_div_v(const struct engine *e, const struct part *p,
                                  const struct xpart *xp, float *ret) {
-  /* The velocity divergence is the 1/3 of the trace of the velocity
-   * gradient tensor */
-  ret[0] = (1. / 3.) * (p->viscosity.velocity_gradient[0][0] +
-                        p->viscosity.velocity_gradient[1][1] +
-                        p->viscosity.velocity_gradient[2][2]);
+  /* The velocity divergence is the trace of the velocity gradient tensor */
+  ret[0] = p->viscosity.velocity_gradient[0][0] +
+           p->viscosity.velocity_gradient[1][1] +
+           p->viscosity.velocity_gradient[2][2];
 }
 
 INLINE static void convert_part_pos(const struct engine *e,
@@ -228,7 +227,7 @@ INLINE static void hydro_write_particles(const struct part *parts,
 
   list[10] = io_make_physical_output_field_convert_part(
       "VelocityDivergences", FLOAT, 1, UNIT_CONV_FREQUENCY, 0.f, parts, xparts,
-      convert_div_v, /*can convert to comoving=*/0,
+      /*can convert to comoving=*/0, convert_div_v,
       "Local velocity divergence field around the particles. Provided without "
       "cosmology, as this includes the Hubble flow. To return to a peculiar "
       "velocity divergence, div . v_pec = a^2 (div . v - n_D H)");

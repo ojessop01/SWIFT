@@ -531,9 +531,12 @@ __attribute__((always_inline)) INLINE static void hydro_predict_extra(
                                  v_rel[1] * gradrho[1] + v_rel[2] * gradrho[2]);
   if (W[0] != 0.0f) {
     const float rhoinv = 1.0f / W[0];
-    Wprime[1] = W[1] - dt_therm * (v_rel[0] * divv + rhoinv * gradP[0]);
-    Wprime[2] = W[2] - dt_therm * (v_rel[1] * divv + rhoinv * gradP[1]);
-    Wprime[3] = W[3] - dt_therm * (v_rel[2] * divv + rhoinv * gradP[2]);
+    Wprime[1] = W[1] - dt_therm * (v_rel[0] * gradvx[0] + v_rel[1] * gradvx[1] +
+                                   v_rel[2] * gradvx[2] + rhoinv * gradP[0]);
+    Wprime[2] = W[2] - dt_therm * (v_rel[0] * gradvy[0] + v_rel[1] * gradvy[1] +
+                                   v_rel[2] * gradvy[2] + rhoinv * gradP[1]);
+    Wprime[3] = W[3] - dt_therm * (v_rel[0] * gradvz[0] + v_rel[1] * gradvz[1] +
+                                   v_rel[2] * gradvz[2] + rhoinv * gradP[2]);
   } else {
     Wprime[1] = 0.0f;
     Wprime[2] = 0.0f;
@@ -553,7 +556,7 @@ __attribute__((always_inline)) INLINE static void hydro_predict_extra(
 
   /* add the gravitational contribution to the fluid velocity drift */
   /* (MFV only) */
-  hydro_gizmo_mfv_extra_velocity_drift(p->v, p->fluid_v, xp->v_full, xp->a_grav,
+  hydro_gizmo_mfv_extra_velocity_drift(p->v, &W[1], xp->v_full, xp->a_grav,
                                        dt_kick_grav);
 
   gizmo_check_physical_quantities("density", "pressure", W[0], W[1], W[2], W[3],
@@ -649,6 +652,16 @@ __attribute__((always_inline)) INLINE static void hydro_kick_extra(
      */
     p->conserved.energy =
         p->conserved.mass * gas_internal_energy_from_entropy(0.0f, 0.0f);
+#ifdef GIZMO_TOTAL_ENERGY
+    if (p->conserved.mass > 0.0f) {
+      p->conserved.energy +=
+          0.5f *
+          (p->conserved.momentum[0] * p->conserved.momentum[0] +
+           p->conserved.momentum[1] * p->conserved.momentum[1] +
+           p->conserved.momentum[2] * p->conserved.momentum[2]) /
+          p->conserved.mass;
+    }
+#endif
 #else
     p->conserved.energy += flux[4];
 #endif
@@ -686,8 +699,18 @@ __attribute__((always_inline)) INLINE static void hydro_kick_extra(
   /* Apply the minimal energy limit */
   const float min_energy =
       hydro_props->minimal_internal_energy / cosmo->a_factor_internal_energy;
-  if (p->conserved.energy < min_energy * p->conserved.mass) {
-    p->conserved.energy = min_energy * p->conserved.mass;
+  float min_tot_energy = min_energy * p->conserved.mass;
+#ifdef GIZMO_TOTAL_ENERGY
+  if (p->conserved.mass > 0.0f) {
+    min_tot_energy += 0.5f *
+                      (p->conserved.momentum[0] * p->conserved.momentum[0] +
+                       p->conserved.momentum[1] * p->conserved.momentum[1] +
+                       p->conserved.momentum[2] * p->conserved.momentum[2]) /
+                      p->conserved.mass;
+  }
+#endif
+  if (p->conserved.energy < min_tot_energy) {
+    p->conserved.energy = min_tot_energy;
     p->flux.energy = 0.0f;
   }
 

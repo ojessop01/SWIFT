@@ -464,15 +464,20 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
    * alpha from the highest pressure particle to dominate, so that the
    * diffusion limited particles always take precedence - another trick to
    * allow the scheme to work with thermal feedback. */
-  const float alpha_diff =
-      (pressurei * pi->diffusion.alpha + pressurej * pj->diffusion.alpha) /
-      (pressurei + pressurej);
+  const float P_sum = pressurei + pressurej;
+  const float alpha_diff = P_sum > 0.f
+                               ? (pressurei * pi->diffusion.alpha +
+                                  pressurej * pj->diffusion.alpha) /
+                                     P_sum
+                               : 0.5f * (pi->diffusion.alpha +
+                                         pj->diffusion.alpha);
   const float v_diff = alpha_diff * 0.5f *
                        (sqrtf(2.f * fabsf(pressurei - pressurej) / rho_ij) +
                         fabsf(fac_mu * r_inv * dvdr_Hubble));
   /* wi_dx + wj_dx / 2 is F_ij */
-  const float diff_du_term =
-      v_diff * (pi->u - pj->u) * (f_ij * wi_dr / rhoi + f_ji * wj_dr / rhoj);
+  const float diff_du_term = v_diff * (pi->u - pj->u) *
+                             (f_ij * wi_dr / rhoi + f_ji * wj_dr / rhoj) /
+                             fac_mu;
 
   /* Assemble the energy equation term */
   const float du_dt_i = sph_du_term_i + visc_du_term + diff_du_term;
@@ -610,15 +615,20 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
    * alpha from the highest pressure particle to dominate, so that the
    * diffusion limited particles always take precedence - another trick to
    * allow the scheme to work with thermal feedback. */
-  const float alpha_diff =
-      (pressurei * pi->diffusion.alpha + pressurej * pj->diffusion.alpha) /
-      (pressurei + pressurej);
+  const float P_sum = pressurei + pressurej;
+  const float alpha_diff = P_sum > 0.f
+                               ? (pressurei * pi->diffusion.alpha +
+                                  pressurej * pj->diffusion.alpha) /
+                                     P_sum
+                               : 0.5f * (pi->diffusion.alpha +
+                                         pj->diffusion.alpha);
   const float v_diff = alpha_diff * 0.5f *
                        (sqrtf(2.f * fabsf(pressurei - pressurej) / rho_ij) +
                         fabsf(fac_mu * r_inv * dvdr_Hubble));
   /* wi_dx + wj_dx / 2 is F_ij */
-  const float diff_du_term =
-      v_diff * (pi->u - pj->u) * (f_ij * wi_dr / rhoi + f_ji * wj_dr / rhoj);
+  const float diff_du_term = v_diff * (pi->u - pj->u) *
+                             (f_ij * wi_dr / rhoi + f_ji * wj_dr / rhoj) /
+                             fac_mu;
 
   /* Assemble the energy equation term */
   const float du_dt_i = sph_du_term_i + visc_du_term + diff_du_term;

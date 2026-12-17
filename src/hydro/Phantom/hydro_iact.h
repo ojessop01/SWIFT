@@ -388,13 +388,14 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
   /* Diffusion term */
 
   const float v_diff =
-      sqrtf(2.0 * fabsf(pressurei - pressurej) / (rhoi + rhoj)) +
-      dvdr_Hubble * r_inv;
+      sqrtf(2.f * fabsf(pressurei - pressurej) / (rhoi + rhoj)) +
+      fabsf(fac_mu * r_inv * dvdr_Hubble);
 
   const float alpha_diff = 0.5f * (pi->diffusion.alpha + pj->diffusion.alpha);
   /* wi_dx + wj_dx / 2 is F_ij */
   const float diff_du_term = alpha_diff * v_diff * (pi->u - pj->u) * 0.5f *
-                             (wi_dr * f_ij / rhoi + wj_dr * f_ji / rhoj);
+                             (wi_dr * f_ij / rhoi + wj_dr * f_ji / rhoj) /
+                             fac_mu;
 
   /* Assemble the energy equation term */
   const float du_dt_i = sph_du_term_i + visc_du_term + diff_du_term;
@@ -518,13 +519,14 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
 
   /* Diffusion term */
   const float v_diff =
-      sqrtf(2.0 * fabsf(pressurei - pressurej) / (rhoi + rhoj)) +
-      dvdr_Hubble * r_inv;
+      sqrtf(2.f * fabsf(pressurei - pressurej) / (rhoi + rhoj)) +
+      fabsf(fac_mu * r_inv * dvdr_Hubble);
 
   const float alpha_diff = 0.5f * (pi->diffusion.alpha + pj->diffusion.alpha);
   /* wi_dx + wj_dx / 2 is F_ij */
   const float diff_du_term = alpha_diff * v_diff * (pi->u - pj->u) * 0.5f *
-                             (wi_dr * f_ij / rhoi + wj_dr * f_ji / rhoj);
+                             (wi_dr * f_ij / rhoi + wj_dr * f_ji / rhoj) /
+                             fac_mu;
 
   /* Assemble the energy equation term */
   const float du_dt_i = sph_du_term_i + visc_du_term + diff_du_term;

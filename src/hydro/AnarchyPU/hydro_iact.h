@@ -343,8 +343,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
   const float rhoi = pi->rho;
   const float rhoj = pj->rho;
   /* Compute gradient terms */
-  const float f_ij = 1.f - (pi->force.f / mjuj);
-  const float f_ji = 1.f - (pj->force.f / miui);
+  const float f_ij = mjuj > 0.f ? 1.f - (pi->force.f / mjuj) : 1.f;
+  const float f_ji = miui > 0.f ? 1.f - (pj->force.f / miui) : 1.f;
 
   /* Get the kernel for hi. */
   const float hi_inv = 1.0f / hi;
@@ -391,10 +391,13 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
   const float visc_acc_term = 0.5f * visc * (wi_dr + wj_dr) * r_inv;
 
   /* SPH acceleration term */
+  const float inv_P_bar_i =
+      pi->pressure_bar > 0.f ? f_ij / pi->pressure_bar : 0.f;
+  const float inv_P_bar_j =
+      pj->pressure_bar > 0.f ? f_ji / pj->pressure_bar : 0.f;
   const float sph_acc_term =
       pj->u * pi->u * hydro_gamma_minus_one * hydro_gamma_minus_one *
-      ((f_ij / pi->pressure_bar) * wi_dr + (f_ji / pj->pressure_bar) * wj_dr) *
-      r_inv;
+      (inv_P_bar_i * wi_dr + inv_P_bar_j * wj_dr) * r_inv;
 
   /* Adaptive softening acceleration term */
   const float adapt_soft_acc_term =
@@ -414,11 +417,11 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
 
   /* Get the time derivative for u. */
   const float sph_du_term_i = hydro_gamma_minus_one * hydro_gamma_minus_one *
-                              pj->u * pi->u * (f_ij / pi->pressure_bar) *
-                              wi_dr * dvdr * r_inv;
+                              pj->u * pi->u * inv_P_bar_i * wi_dr * dvdr *
+                              r_inv;
   const float sph_du_term_j = hydro_gamma_minus_one * hydro_gamma_minus_one *
-                              pi->u * pj->u * (f_ji / pj->pressure_bar) *
-                              wj_dr * dvdr * r_inv;
+                              pi->u * pj->u * inv_P_bar_j * wj_dr * dvdr *
+                              r_inv;
 
   /* Viscosity term */
   const float visc_du_term = 0.5f * visc_acc_term * dvdr_Hubble;
@@ -428,8 +431,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
       max(pi->force.soundspeed + pj->force.soundspeed + mu_ij, 0.f);
   const float alpha_diff = 0.5f * (pi->diffusion.alpha + pj->diffusion.alpha);
   /* wi_dx + wj_dx / 2 is F_ij */
-  const float diff_du_term =
-      alpha_diff * fac_mu * v_diff * (pi->u - pj->u) * (wi_dr + wj_dr) / rho_ij;
+  const float diff_du_term = alpha_diff * v_diff * (pi->u - pj->u) *
+                             (wi_dr + wj_dr) / (rho_ij * fac_mu);
 
   /* Assemble the energy equation term */
   const float du_dt_i = sph_du_term_i + visc_du_term + diff_du_term;
@@ -479,8 +482,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
   const float rhoi = pi->rho;
   const float rhoj = pj->rho;
   /* Compute gradient terms */
-  const float f_ij = 1.f - (pi->force.f / mjuj);
-  const float f_ji = 1.f - (pj->force.f / miui);
+  const float f_ij = mjuj > 0.f ? 1.f - (pi->force.f / mjuj) : 1.f;
+  const float f_ji = miui > 0.f ? 1.f - (pj->force.f / miui) : 1.f;
 
   /* Get the kernel for hi. */
   const float hi_inv = 1.0f / hi;
@@ -527,10 +530,13 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
   const float visc_acc_term = 0.5f * visc * (wi_dr + wj_dr) * r_inv;
 
   /* SPH acceleration term */
+  const float inv_P_bar_i =
+      pi->pressure_bar > 0.f ? f_ij / pi->pressure_bar : 0.f;
+  const float inv_P_bar_j =
+      pj->pressure_bar > 0.f ? f_ji / pj->pressure_bar : 0.f;
   const float sph_acc_term =
       pj->u * pi->u * hydro_gamma_minus_one * hydro_gamma_minus_one *
-      ((f_ij / pi->pressure_bar) * wi_dr + (f_ji / pj->pressure_bar) * wj_dr) *
-      r_inv;
+      (inv_P_bar_i * wi_dr + inv_P_bar_j * wj_dr) * r_inv;
 
   /* Adaptive softening acceleration term */
   const float adapt_soft_acc_term =
@@ -546,8 +552,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
 
   /* Get the time derivative for u. */
   const float sph_du_term_i = hydro_gamma_minus_one * hydro_gamma_minus_one *
-                              pj->u * pi->u * (f_ij / pi->pressure_bar) *
-                              wi_dr * dvdr * r_inv;
+                              pj->u * pi->u * inv_P_bar_i * wi_dr * dvdr *
+                              r_inv;
 
   /* Viscosity term */
   const float visc_du_term = 0.5f * visc_acc_term * dvdr_Hubble;
@@ -557,8 +563,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
       max(pi->force.soundspeed + pj->force.soundspeed + mu_ij, 0.f);
   const float alpha_diff = 0.5f * (pi->diffusion.alpha + pj->diffusion.alpha);
   /* wi_dx + wj_dx / 2 is F_ij */
-  const float diff_du_term =
-      alpha_diff * fac_mu * v_diff * (pi->u - pj->u) * (wi_dr + wj_dr) / rho_ij;
+  const float diff_du_term = alpha_diff * v_diff * (pi->u - pj->u) *
+                             (wi_dr + wj_dr) / (rho_ij * fac_mu);
 
   /* Assemble the energy equation term */
   const float du_dt_i = sph_du_term_i + visc_du_term + diff_du_term;

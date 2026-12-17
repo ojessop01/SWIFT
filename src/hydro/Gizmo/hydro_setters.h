@@ -363,10 +363,9 @@ __attribute__((always_inline)) INLINE static void hydro_set_internal_energy(
   p->conserved.energy = u * p->conserved.mass;
 #ifdef GIZMO_TOTAL_ENERGY
   /* add the kinetic energy */
-  p->conserved.energy += 0.5f * p->conserved.mass *
-                         (p->conserved.momentum[0] * p->fluid_v[0] +
-                          p->conserved.momentum[1] * p->fluid_v[1] +
-                          p->conserved.momentum[2] * p->fluid_v[2]);
+  p->conserved.energy += 0.5f * (p->conserved.momentum[0] * p->fluid_v[0] +
+                                 p->conserved.momentum[1] * p->fluid_v[1] +
+                                 p->conserved.momentum[2] * p->fluid_v[2]);
 #endif
   p->P = hydro_gamma_minus_one * p->rho * u;
 }
@@ -387,10 +386,9 @@ __attribute__((always_inline)) INLINE static void hydro_set_entropy(
                         hydro_one_over_gamma_minus_one * p->conserved.mass;
 #ifdef GIZMO_TOTAL_ENERGY
   /* add the kinetic energy */
-  p->conserved.energy += 0.5f * p->conserved.mass *
-                         (p->conserved.momentum[0] * p->fluid_v[0] +
-                          p->conserved.momentum[1] * p->fluid_v[1] +
-                          p->conserved.momentum[2] * p->fluid_v[2]);
+  p->conserved.energy += 0.5f * (p->conserved.momentum[0] * p->fluid_v[0] +
+                                 p->conserved.momentum[1] * p->fluid_v[1] +
+                                 p->conserved.momentum[2] * p->fluid_v[2]);
 #endif
   p->P = S * pow_gamma(p->rho);
 }

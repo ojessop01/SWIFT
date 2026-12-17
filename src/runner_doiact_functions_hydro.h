@@ -1111,7 +1111,11 @@ void DOPAIR_SUBSET_BRANCH(struct runner *r, const struct cell *restrict ci,
     DOPAIR_SUBSET_NAIVE(r, ci, parts_i, ind, count, cj, shift);
 
   } else {
-#if defined(WITH_VECTORIZATION) && defined(GADGET2_SPH)
+#if defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) &&           \
+    (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY) && defined(NONE_MHD) && \
+    defined(CHEMISTRY_NONE) && defined(PRESSURE_FLOOR_NONE) &&        \
+    defined(STAR_FORMATION_NONE) && defined(SINK_NONE) &&             \
+    !defined(ADAPTIVE_SOFTENING)
     if (sort_is_face(sid))
       runner_dopair_subset_density_vec(r, ci, parts_i, ind, count, cj, sid,
                                        flipped, shift);
@@ -1245,7 +1249,11 @@ void DOSELF_SUBSET_BRANCH(struct runner *r, const struct cell *ci,
                           struct part *restrict parts, const int *ind,
                           const int count) {
 
-#if defined(WITH_VECTORIZATION) && defined(GADGET2_SPH)
+#if defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) &&           \
+    (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY) && defined(NONE_MHD) && \
+    defined(CHEMISTRY_NONE) && defined(PRESSURE_FLOOR_NONE) &&        \
+    defined(STAR_FORMATION_NONE) && defined(SINK_NONE) &&             \
+    !defined(ADAPTIVE_SOFTENING)
   runner_doself_subset_density_vec(r, ci, parts, ind, count);
 #else
   DOSELF_SUBSET(r, ci, parts, ind, count);
@@ -1615,9 +1623,12 @@ void DOPAIR1_BRANCH(struct runner *r, struct cell *ci, struct cell *cj,
 
 #if defined(SWIFT_USE_NAIVE_INTERACTIONS)
   DOPAIR1_NAIVE(r, ci, cj, limit_min_h, limit_max_h);
-#elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) && \
-    (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY)
-  if (!sort_is_corner(sid))
+#elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) &&         \
+    (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY) && defined(NONE_MHD) && \
+    defined(CHEMISTRY_NONE) && defined(PRESSURE_FLOOR_NONE) &&        \
+    defined(STAR_FORMATION_NONE) && defined(SINK_NONE) &&             \
+    !defined(ADAPTIVE_SOFTENING)
+  if (!sort_is_corner(sid) && !limit_min_h && !limit_max_h)
     runner_dopair1_density_vec(r, ci, cj, sid, shift);
   else
     DOPAIR1(r, ci, cj, limit_min_h, limit_max_h, sid, shift);
@@ -2358,9 +2369,11 @@ void DOPAIR2_BRANCH(struct runner *r, struct cell *ci, struct cell *cj,
 
 #ifdef SWIFT_USE_NAIVE_INTERACTIONS
   DOPAIR2_NAIVE(r, ci, cj, limit_min_h, limit_max_h);
-#elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) && \
-    (FUNCTION_TASK_LOOP == TASK_LOOP_FORCE)
-  if (!sort_is_corner(sid))
+#elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) &&       \
+    (FUNCTION_TASK_LOOP == TASK_LOOP_FORCE) && defined(NONE_MHD) && \
+    defined(RT_NONE) && defined(CHEMISTRY_NONE) &&                  \
+    !defined(ADAPTIVE_SOFTENING)
+  if (!sort_is_corner(sid) && !limit_min_h && !limit_max_h)
     runner_dopair2_force_vec(r, ci, cj, sid, shift);
   else
     DOPAIR2(r, ci, cj, limit_min_h, limit_max_h, sid, shift);
@@ -2686,9 +2699,15 @@ void DOSELF1_BRANCH(struct runner *r, const struct cell *c,
 
 #if defined(SWIFT_USE_NAIVE_INTERACTIONS)
   DOSELF1_NAIVE(r, c, limit_min_h, limit_max_h);
-#elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) && \
-    (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY)
-  runner_doself1_density_vec(r, c);
+#elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) &&         \
+    (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY) && defined(NONE_MHD) && \
+    defined(CHEMISTRY_NONE) && defined(PRESSURE_FLOOR_NONE) &&        \
+    defined(STAR_FORMATION_NONE) && defined(SINK_NONE) &&             \
+    !defined(ADAPTIVE_SOFTENING)
+  if (!limit_min_h && !limit_max_h)
+    runner_doself1_density_vec(r, c);
+  else
+    DOSELF1(r, c, limit_min_h, limit_max_h);
 #else
   DOSELF1(r, c, limit_min_h, limit_max_h);
 #endif
@@ -3007,9 +3026,14 @@ void DOSELF2_BRANCH(struct runner *r, const struct cell *c,
 
 #if defined(SWIFT_USE_NAIVE_INTERACTIONS)
   DOSELF2_NAIVE(r, c, limit_min_h, limit_max_h);
-#elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) && \
-    (FUNCTION_TASK_LOOP == TASK_LOOP_FORCE)
-  runner_doself2_force_vec(r, c);
+#elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) &&       \
+    (FUNCTION_TASK_LOOP == TASK_LOOP_FORCE) && defined(NONE_MHD) && \
+    defined(RT_NONE) && defined(CHEMISTRY_NONE) &&                  \
+    !defined(ADAPTIVE_SOFTENING)
+  if (!limit_min_h && !limit_max_h)
+    runner_doself2_force_vec(r, c);
+  else
+    DOSELF2(r, c, limit_min_h, limit_max_h);
 #else
   DOSELF2(r, c, limit_min_h, limit_max_h);
 #endif

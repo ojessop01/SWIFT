@@ -571,7 +571,7 @@ __attribute__((always_inline)) INLINE static void hydro_end_density(
 
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
-      const float hubble_term = i == j ? hydro_dimension * cosmo->H : 0.f;
+      const float hubble_term = i == j ? cosmo->H : 0.f;
 
       p->viscosity.velocity_gradient[i][j] *= velocity_gradient_norm;
 
@@ -617,20 +617,26 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_gradient(
             p->smooth_pressure_gradient[1] * p->smooth_pressure_gradient[1] +
             p->smooth_pressure_gradient[2] * p->smooth_pressure_gradient[2]);
 
-  float unit_pressure_gradient[3];
+  float unit_pressure_gradient[3] = {0.f, 0.f, 0.f};
 
   /* As this is normalised, no cosmology factor is required */
-  unit_pressure_gradient[0] =
-      p->smooth_pressure_gradient[0] / mod_pressure_gradient;
-  unit_pressure_gradient[1] =
-      p->smooth_pressure_gradient[1] / mod_pressure_gradient;
-  unit_pressure_gradient[2] =
-      p->smooth_pressure_gradient[2] / mod_pressure_gradient;
+  if (mod_pressure_gradient > 0.f) {
+    const float mod_pressure_gradient_inv = 1.f / mod_pressure_gradient;
+    unit_pressure_gradient[0] =
+        p->smooth_pressure_gradient[0] * mod_pressure_gradient_inv;
+    unit_pressure_gradient[1] =
+        p->smooth_pressure_gradient[1] * mod_pressure_gradient_inv;
+    unit_pressure_gradient[2] =
+        p->smooth_pressure_gradient[2] * mod_pressure_gradient_inv;
+  }
 
   float dv_dn = 0.f;
   float shear_norm2 = 0.f;
   float traceless_shear_norm2 = 0.f;
-  float div_v = 0.f;
+  const float div_v = p->viscosity.velocity_gradient[0][0] +
+                      p->viscosity.velocity_gradient[1][1] +
+                      p->viscosity.velocity_gradient[2][2];
+  const float one_third_div_v = (1.f / 3.f) * div_v;
 
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
@@ -641,15 +647,16 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_gradient(
           0.5f * (p->viscosity.velocity_gradient[i][j] +
                   p->viscosity.velocity_gradient[j][i]);
       const float shear_component2 = shear_component * shear_component;
+      const float traceless_component =
+          i == j ? shear_component - one_third_div_v : shear_component;
 
       shear_norm2 += shear_component2;
-      traceless_shear_norm2 += i == j ? 0.f : shear_component2;
-      div_v += i == j ? (1. / 3.) * p->viscosity.velocity_gradient[i][j] : 0.f;
+      traceless_shear_norm2 += traceless_component * traceless_component;
     }
   }
 
   const float shock_indicator =
-      (3.f / 2.f) * (dv_dn + max(-(1.f / 3.f) * div_v, 0.f));
+      (3.f / 2.f) * (dv_dn + max(-one_third_div_v, 0.f));
 
   /* Now do the conduction coefficient; note that no limiter is used here. */
   /* These square roots are not included in the original documentation */
