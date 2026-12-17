@@ -1158,6 +1158,7 @@ void runner_do_timestep(struct runner *r, struct cell *c, const int timer) {
 
         ti_black_holes_end_min =
             min(cp->black_holes.ti_end_min, ti_black_holes_end_min);
+        /* Aggregate progeny black-hole ti_beg_max (not grav.ti_beg_max). */
         ti_black_holes_beg_max =
             max(cp->black_holes.ti_beg_max, ti_black_holes_beg_max);
       }

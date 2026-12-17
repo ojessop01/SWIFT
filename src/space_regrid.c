@@ -48,6 +48,8 @@ void space_regrid(struct space *s, int verbose) {
   /* Run through the cells and get the current h_max. */
   // tic = getticks();
   float h_max = s->cell_min / kernel_gamma / space_stretch;
+  /* Scan cell h_max whenever any smoothing-length species is present, not
+   * only gas. */
   if (nr_parts > 0 || nr_sparts > 0 || nr_bparts > 0 || nr_sinks > 0) {
 
     /* Can we use the list of local non-empty top-level cells? */

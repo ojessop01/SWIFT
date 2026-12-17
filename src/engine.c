@@ -1473,7 +1473,8 @@ void engine_rebuild(struct engine *e, const int repartitioned,
   /* Initial cleaning up session ? */
   if (clean_smoothing_length_values) space_sanitize(e->s);
 
-  /* Set the initial completeness flag for the moving mesh (before exchange) */
+  /* Set the initial completeness flag for the moving mesh via threadpool_map
+   * (mapper expects NULL map_data and engine * as extra_data). */
   if (e->policy & engine_policy_grid) {
     threadpool_map(&e->threadpool, cell_grid_set_self_completeness_mapper, NULL,
                    e->s->nr_cells, 1, threadpool_auto_chunk_size, e);

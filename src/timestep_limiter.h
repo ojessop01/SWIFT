@@ -102,7 +102,8 @@ __attribute__((always_inline)) INLINE static integertime_t timestep_limit_part(
     const integertime_t dti_old = ti_end_old - ti_beg_old;
     const integertime_t dti_new = get_integer_timestep(new_bin);
 
-    /* Compute the starting point of the new step directly in O(1) */
+    /* Compute the new step start in O(1) 64-bit arithmetic (avoids 32-bit int
+     * overflow and O(2^delta_bin) loops on large bin jumps). */
     const integertime_t k = (ti_current - ti_beg_old) / dti_new;
     const integertime_t ti_beg_new = ti_beg_old + k * dti_new;
 

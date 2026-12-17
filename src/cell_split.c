@@ -225,6 +225,8 @@ void cell_split(struct cell *c, const ptrdiff_t parts_offset,
   /* Now do the same song and dance for the sparts. */
   for (int k = 0; k < 8; k++) bucket_count[k] = 0;
 
+  /* Use >= pivot (matching gas parts and SWIFT_DEBUG_CHECKS) so linked
+   * baryons and gparts sitting on a split plane stay in the same octant. */
   /* Fill the buffer with the indices. */
   for (int k = 0; k < scount; k++) {
     const int bid = (sbuff[k].x[0] >= pivot[0]) * 4 +

@@ -52,6 +52,8 @@ make_integer_timestep(const float new_dt, const timebin_t old_bin,
                       const double time_base_inv) {
 
   /* Convert to integer time */
+  /* Clamp to [0, max_nr_timesteps] before casting to integertime_t to prevent
+   * signed overflow / UB on NaN or huge timesteps. */
   const double dti_double = (double)new_dt * time_base_inv;
   integertime_t new_dti;
   if (isnan(dti_double) || dti_double <= 0.0) {

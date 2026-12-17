@@ -335,6 +335,7 @@ void engine_split_gas_particles(struct engine *e) {
 #ifdef WITH_MPI
   MPI_Exscan(&expected_count_id, &offset_id, 1, MPI_LONG_LONG_INT, MPI_SUM,
              MPI_COMM_WORLD);
+  /* MPI_Exscan leaves the receive buffer undefined on rank 0. */
   if (engine_rank == 0) offset_id = 0;
 #endif
   /* Ensure the starting ID is strictly above e->max_parts_id and preserves odd
