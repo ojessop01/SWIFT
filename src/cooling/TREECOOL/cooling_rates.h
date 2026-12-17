@@ -492,7 +492,7 @@ __attribute__((always_inline)) INLINE static double treecool_temperature_from_u(
      * the update accordingly (as in Gadget/Arepo). */
     const double new_damping =
         T_new / (1. + cooling->y_He + gas->n_e) *
-        fabs((gas->n_e - n_e_old) / (T_new - T_old + 1.));
+        fabs(gas->n_e - n_e_old) / (fabs(T_new - T_old) + 1.);
 
     damping = max(damping, new_damping);
 
@@ -503,7 +503,8 @@ __attribute__((always_inline)) INLINE static double treecool_temperature_from_u(
   } while (fabs(T - T_old) > treecool_temperature_tolerance * T &&
            iter < treecool_temperature_max_fixed_point_iterations);
 
-  if (iter < treecool_temperature_max_fixed_point_iterations) return T;
+  if (iter < treecool_temperature_max_fixed_point_iterations && isfinite(T))
+    return T;
 
   /* The fixed-point iteration did not converge: bisect instead. The
    * temperature is bracketed by the fully ionized (smallest mu) and the

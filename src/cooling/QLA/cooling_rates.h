@@ -63,8 +63,7 @@ __attribute__((always_inline)) INLINE static float abundance_ratio_to_solar(
     const struct phys_const *phys_const,
     float ratio_solar[qla_cooling_N_elementtypes]) {
 
-  /* Convert mass fractions to abundances (nx/nH) and compute metal mass */
-  float totmass = 0., metalmass = 0.;
+  /* Convert mass fractions to abundances (nx/nH) */
   for (enum qla_cooling_element elem = element_H; elem < element_OA; elem++) {
 
     double Z_mass_frac = -1.f;
@@ -89,9 +88,6 @@ __attribute__((always_inline)) INLINE static float abundance_ratio_to_solar(
     ratio_solar[elem] =
         (Mfrac / Z_mass_frac_H) * cooling->atomicmass[element_H] *
         cooling->atomicmass_inv[elem] * cooling->Abundances_inv[indx1d];
-
-    totmass += Mfrac;
-    if (elem > element_He) metalmass += Mfrac;
   }
 
   /* Compute metallicity (Z / Z_sun) of the elements we explicitly track. */
@@ -314,10 +310,10 @@ __attribute__((always_inline)) INLINE static float qla_convert_temp_to_u(
    * does not change outside the table range */
   if (T_index == 0 && d_T == 0.f) {
 
-    log_10_U += cooling->Temp[0] - log_10_T;
+    log_10_U += log_10_T - cooling->Temp[0];
   } else if (T_index >= qla_cooling_N_temperature - 2 && d_T == 1.f) {
 
-    log_10_U += cooling->Temp[qla_cooling_N_temperature - 1] - log_10_T;
+    log_10_U += log_10_T - cooling->Temp[qla_cooling_N_temperature - 1];
   }
 
   return log_10_U;
@@ -444,7 +440,7 @@ INLINE static float qla_electron_density_temperature(
       cooling->table.Telectron_fraction, abundance_ratio, element_H,
       qla_cooling_N_electrontypes - 4, red_index, T_index, met_index, n_H_index,
       d_red, d_T, d_met, d_n_H, qla_cooling_N_redshifts,
-      qla_cooling_N_internalenergy, qla_cooling_N_metallicity,
+      qla_cooling_N_temperature, qla_cooling_N_metallicity,
       qla_cooling_N_density, qla_cooling_N_electrontypes);
 
   return electron_fraction * n_H_cgs;

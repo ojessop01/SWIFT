@@ -111,9 +111,13 @@ __attribute__((always_inline)) INLINE static void runner_iact_rt_inject(
 
   /* the direction of the radiation injected */
   const float r = sqrtf(r2);
-  const float minus_r_inv = -1.f / r;
-  const float n_unit[3] = {dx[0] * minus_r_inv, dx[1] * minus_r_inv,
-                           dx[2] * minus_r_inv};
+  float n_unit[3] = {0.f, 0.f, 0.f};
+  if (r2 > 0.f) {
+    const float minus_r_inv = -1.f / r;
+    n_unit[0] = dx[0] * minus_r_inv;
+    n_unit[1] = dx[1] * minus_r_inv;
+    n_unit[2] = dx[2] * minus_r_inv;
+  }
 
   /* Get particle mass */
   const float mj = hydro_get_mass(pj);
@@ -143,30 +147,30 @@ __attribute__((always_inline)) INLINE static void runner_iact_rt_inject(
 #endif
   }
 
-  float new_urad, new_frad;
   float urad[RT_NGROUPS];
   float frad[RT_NGROUPS][3];
   const float cred = rt_get_comoving_cred(pj, a);
   for (int g = 0; g < RT_NGROUPS; g++) {
-    /* Inject energy. */
+    /* Inject energy and flux.
+     * We assume the path from the star to the gas is optically thin. */
     if (rt_props->reinject) {
-      new_urad = (si->rt_data.emission_this_step[g] +
-                  si->rt_data.emission_reinject[g]) *
-                 injection_weight * tot_weight_inv * mj_inv;
+      const float new_urad = (si->rt_data.emission_this_step[g] +
+                              si->rt_data.emission_reinject[g]) *
+                             injection_weight * tot_weight_inv * mj_inv;
+      urad[g] = new_urad;
+      const float new_frad = new_urad * cred;
+      frad[g][0] = new_frad * n_unit[0];
+      frad[g][1] = new_frad * n_unit[1];
+      frad[g][2] = new_frad * n_unit[2];
     } else {
-      new_urad = si->rt_data.emission_this_step[g] * injection_weight *
-                     tot_weight_inv * mj_inv +
-                 pj->rt_data.conserved[g].urad;
+      const float delta_urad = si->rt_data.emission_this_step[g] *
+                               injection_weight * tot_weight_inv * mj_inv;
+      urad[g] = pj->rt_data.conserved[g].urad + delta_urad;
+      const float delta_frad = delta_urad * cred;
+      frad[g][0] = pj->rt_data.conserved[g].frad[0] + delta_frad * n_unit[0];
+      frad[g][1] = pj->rt_data.conserved[g].frad[1] + delta_frad * n_unit[1];
+      frad[g][2] = pj->rt_data.conserved[g].frad[2] + delta_frad * n_unit[2];
     }
-
-    urad[g] = new_urad;
-
-    /* Inject flux. */
-    /* We assume the path from the star to the gas is optically thin */
-    new_frad = new_urad * cred;
-    frad[g][0] = new_frad * n_unit[0];
-    frad[g][1] = new_frad * n_unit[1];
-    frad[g][2] = new_frad * n_unit[2];
   }
 
   rt_set_comoving_urad_multifrequency(pj, urad);
@@ -252,7 +256,7 @@ radiation_gradient_loop_function(const float r2, const float dx[3],
   float divfi, divfj;
 
   /* gas density should not be zero */
-  if ((rhoi == 0.f) || (rhoi == 0.f)) return;
+  if ((rhoi == 0.f) || (rhoj == 0.f)) return;
 
   rt_get_comoving_urad_multifrequency(pi, uradmfi);
   rt_get_comoving_urad_multifrequency(pj, uradmfj);
@@ -456,7 +460,7 @@ __attribute__((always_inline)) INLINE static void radiation_force_loop_function(
   float alpha_diss_i, alpha_f_diss_i, alpha_diss_j, alpha_f_diss_j;
 
   /* gas density should not be zero */
-  if ((rhoi == 0.f) || (rhoi == 0.f)) return;
+  if ((rhoi == 0.f) || (rhoj == 0.f)) return;
 
   for (int g = 0; g < RT_NGROUPS; g++) {
     uradi = uradmfi[g];
@@ -540,44 +544,53 @@ __attribute__((always_inline)) INLINE static void radiation_force_loop_function(
       funiti[0] = fradi[0] / fradmagi;
       funiti[1] = fradi[1] / fradmagi;
       funiti[2] = fradi[2] / fradmagi;
-      funitj[0] = funiti[0];
-      funitj[1] = funiti[1];
-      funitj[2] = funiti[2];
-    } else if (fradmagj != 0.f) {
+
+      /* Eddington factor (or optical thickness estimator?) */
+      if (credi * uradi == 0.f) {
+        foxi = expf(-rpi->params.chi[g] * rhoi * hi);
+      } else {
+        foxi = fmaxf(expf(-rpi->params.chi[g] * rhoi * hi),
+                     fradmagi / (credi * uradi));
+      }
+      foxi = fminf(foxi, 1.0f);
+
+      /* M1 closure with (modified) Eddington factor */
+      /* protect against negative in the square root */
+      sqi = 4.f - 3.f * foxi * foxi;
+      flimi = fminf(1.f, (3.f + 4.f * foxi * foxi) / (5.f + 2.f * sqrtf(sqi)));
+    } else {
+      funiti[0] = 0.0f;
+      funiti[1] = 0.0f;
+      funiti[2] = 0.0f;
+      /* Isotropic Eddington tensor D = (1/3) I when flux vanishes */
+      flimi = 1.f / 3.f;
+    }
+
+    if (fradmagj != 0.f) {
       funitj[0] = fradj[0] / fradmagj;
       funitj[1] = fradj[1] / fradmagj;
       funitj[2] = fradj[2] / fradmagj;
-      funiti[0] = funitj[0];
-      funiti[1] = funitj[1];
-      funiti[2] = funitj[2];
-    } else {
-      /* Nothing we can do */
-      return;
-    }
 
-    /* Eddington factor (or optical thickness estimator?) */
-    if (credi * uradi == 0.f) {
-      foxi = expf(-rpi->params.chi[g] * rhoi * hi);
-    } else {
-      foxi = fmaxf(expf(-rpi->params.chi[g] * rhoi * hi),
-                   fradmagi / (credi * uradi));
-    }
-    if (credj * uradj == 0.f) {
-      foxj = expf(-rpj->params.chi[g] * rhoj * hj);
-    } else {
-      foxj = fmaxf(expf(-rpj->params.chi[g] * rhoj * hj),
-                   fradmagj / (credj * uradj));
-    }
+      /* Eddington factor (or optical thickness estimator?) */
+      if (credj * uradj == 0.f) {
+        foxj = expf(-rpj->params.chi[g] * rhoj * hj);
+      } else {
+        foxj = fmaxf(expf(-rpj->params.chi[g] * rhoj * hj),
+                     fradmagj / (credj * uradj));
+      }
+      foxj = fminf(foxj, 1.0f);
 
-    foxi = fminf(foxi, 1.0f);
-    foxj = fminf(foxj, 1.0f);
-
-    /* M1 closure with (modified) Eddington factor */
-    /* protect against negative in the square root */
-    sqi = 4.f - 3.f * foxi * foxi;
-    sqj = 4.f - 3.f * foxj * foxj;
-    flimi = fminf(1.f, (3.f + 4.f * foxi * foxi) / (5.f + 2.f * sqrtf(sqi)));
-    flimj = fminf(1.f, (3.f + 4.f * foxj * foxj) / (5.f + 2.f * sqrtf(sqj)));
+      /* M1 closure with (modified) Eddington factor */
+      /* protect against negative in the square root */
+      sqj = 4.f - 3.f * foxj * foxj;
+      flimj = fminf(1.f, (3.f + 4.f * foxj * foxj) / (5.f + 2.f * sqrtf(sqj)));
+    } else {
+      funitj[0] = 0.0f;
+      funitj[1] = 0.0f;
+      funitj[2] = 0.0f;
+      /* Isotropic Eddington tensor D = (1/3) I when flux vanishes */
+      flimj = 1.f / 3.f;
+    }
 
     /* compute the Eddington tensor (without radiation energy density yet) */
 

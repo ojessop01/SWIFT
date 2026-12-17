@@ -124,8 +124,13 @@ double get_thermal_equilibrium_pressure(
       }
 
       /* Interpolate to get the equilibrium internal energy */
-      u_eq_cgs = u_prev - Lambda_prev / (Lambda_current - Lambda_prev) *
-                              (u_current - u_prev);
+      const double dLambda = Lambda_current - Lambda_prev;
+      if (fabs(dLambda) > 0.) {
+        u_eq_cgs = u_prev - Lambda_prev / dLambda * (u_current - u_prev);
+        u_eq_cgs = fmin(fmax(u_eq_cgs, u_current), u_prev);
+      } else {
+        u_eq_cgs = u_current;
+      }
 
       /* And we are done here */
       break;
@@ -426,7 +431,31 @@ double compute_subgrid_property(
      * iden+1), as we require the subgrid density to be larger than the
      * physical density */
 
-    float log10_Peq_prev = log10_P_cgs;
+    /* Initialise the previous density and equilibrium pressure at the
+     * particle's table-clamped density so the first bin interpolates from the
+     * actual equilibrium pressure rather than snapping to nH[iden]. */
+    float log10_n_prev =
+        cooling->nH[iden] + dden * (cooling->nH[iden + 1] - cooling->nH[iden]);
+    float log10_Peq_prev;
+
+    if ((log10_Teq <= log10_T) &&
+        (logZZsol <=
+         cooling->Metallicity[colibre_cooling_N_metallicity - 1])) {
+      log10_Peq_prev = interpolation_3d(
+          cooling->table.logPeq, ired, imet, iden, dred, dmet, dden,
+          colibre_cooling_N_redshifts, colibre_cooling_N_metallicity,
+          colibre_cooling_N_density);
+    } else {
+      const double rho_cgs =
+          exp10(log10_n_prev) * cooling->proton_mass_cgs / XH;
+      log10_Peq_prev = get_thermal_equilibrium_pressure(
+          cooling, abundance_ratio, log_u_cgs, log10_n_prev, rho_cgs, cosmo->z,
+          ired, imet, dred, dmet);
+    }
+
+    if (log10_Peq_prev >= log10_P_cgs) {
+      return standard_return;
+    }
 
     for (int i = iden + 1; i < colibre_cooling_N_density; i++) {
 
@@ -460,10 +489,7 @@ double compute_subgrid_property(
 
         if (log10_Peq_current == log10_Peq_prev) {
 
-          /* the interpolated pressure exactly equals the input pressure
-           * on the first density iteration (where log10_Peq_prev =
-           * log10_P_cgs), no interpolation necessary */
-
+          /* The equilibrium pressure is flat across this interval */
           log10_n_at_Peq = cooling->nH[i];
 
         } else {
@@ -476,8 +502,8 @@ double compute_subgrid_property(
                                    (log10_Peq_current - log10_Peq_prev);
 
           /* Interpolate to get the density at equilibrium */
-          log10_n_at_Peq = cooling->nH[i - 1] +
-                           delta_P_eq * (cooling->nH[i] - cooling->nH[i - 1]);
+          log10_n_at_Peq =
+              log10_n_prev + delta_P_eq * (cooling->nH[i] - log10_n_prev);
         }
 
         /* Return case 5:
@@ -576,6 +602,7 @@ double compute_subgrid_property(
 
       /* Move to the next iteration */
       log10_Peq_prev = log10_Peq_current;
+      log10_n_prev = cooling->nH[i];
     }
   }
 

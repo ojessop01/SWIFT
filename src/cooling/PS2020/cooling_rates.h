@@ -367,10 +367,10 @@ __attribute__((always_inline)) INLINE static float colibre_convert_temp_to_u(
    * does not change outside the table range */
   if (T_index == 0 && d_T == 0.f) {
 
-    log_10_U += cooling->Temp[0] - log_10_T;
+    log_10_U += log_10_T - cooling->Temp[0];
   } else if (T_index >= colibre_cooling_N_temperature - 2 && d_T == 1.f) {
 
-    log_10_U += cooling->Temp[colibre_cooling_N_temperature - 1] - log_10_T;
+    log_10_U += log_10_T - cooling->Temp[colibre_cooling_N_temperature - 1];
   }
 
   return log_10_U;
@@ -496,7 +496,7 @@ INLINE static float colibre_electron_density_temperature(
       cooling->table.Telectron_fraction, abundance_ratio, element_H,
       colibre_cooling_N_electrontypes - 4, red_index, T_index, met_index,
       n_H_index, d_red, d_T, d_met, d_n_H, colibre_cooling_N_redshifts,
-      colibre_cooling_N_internalenergy, colibre_cooling_N_metallicity,
+      colibre_cooling_N_temperature, colibre_cooling_N_metallicity,
       colibre_cooling_N_density, colibre_cooling_N_electrontypes);
 
   return electron_fraction * n_H_cgs;

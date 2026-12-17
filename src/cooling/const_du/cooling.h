@@ -98,6 +98,9 @@ __attribute__((always_inline)) INLINE static void cooling_cool_part(
     struct part *restrict p, struct xpart *restrict xp, const float dt,
     const float dt_therm, const double time) {
 
+  /* Nothing to do here? */
+  if (dt == 0.f) return;
+
   /* Internal energy floor */
   const float u_floor = cooling->min_energy;
 
@@ -114,7 +117,7 @@ __attribute__((always_inline)) INLINE static void cooling_cool_part(
   if (u_old + hydro_du_dt * dt < u_floor) {
     cooling_du_dt = 0.f;
   } else if (u_old + (hydro_du_dt + cooling_du_dt) * dt < u_floor) {
-    cooling_du_dt = (u_old + dt * hydro_du_dt - u_floor) / dt;
+    cooling_du_dt = (u_floor - u_old - dt * hydro_du_dt) / dt;
   }
 
   /* Update the internal energy time derivative */
@@ -148,6 +151,8 @@ __attribute__((always_inline)) INLINE static float cooling_timestep(
     const struct xpart *xp) {
 
   const float cooling_rate = cooling->cooling_rate;
+  if (cooling_rate == 0.f) return FLT_MAX;
+
   const float internal_energy =
       hydro_get_physical_internal_energy(p, xp, cosmo);
   return cooling->cooling_tstep_mult * internal_energy / fabsf(cooling_rate);

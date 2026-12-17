@@ -330,17 +330,22 @@ INLINE static void rt_write_flavour(hid_t h_grp, hid_t h_grp_columns,
       factor * pow(e->cosmology->a, 0.f));
 
   H5Dclose(dset);
+  H5Sclose(space);
   /* H5Tclose(type_float); [> close this later <] */
 
   /* If without RT, we have nothing more to do. */
   const int with_rt = e->policy & engine_policy_rt;
-  if (!with_rt) return;
+  if (!with_rt) {
+    H5Tclose(type_float);
+    return;
+  }
 
   /* Write photon group names */
   /* -------------------------*/
 
   /* Generate Energy Group names */
   char names_energy[RT_NGROUPS * RT_LABELS_SIZE];
+  memset(names_energy, 0, sizeof(names_energy));
   for (int g = 0; g < RT_NGROUPS; g++) {
     char newEname[RT_LABELS_SIZE];
     sprintf(newEname, "Group%d", g + 1);
@@ -358,9 +363,11 @@ INLINE static void rt_write_flavour(hid_t h_grp, hid_t h_grp_columns,
   H5Dwrite(dsetE, type_string_label, H5S_ALL, H5S_ALL, H5P_DEFAULT,
            names_energy);
   H5Dclose(dsetE);
+  H5Sclose(spaceE);
 
   /* Generate Fluxes Group Names */
   char names_fluxes[3 * RT_NGROUPS * RT_LABELS_SIZE];
+  memset(names_fluxes, 0, sizeof(names_fluxes));
   int i = 0;
   for (int g = 0; g < RT_NGROUPS; g++) {
     char newFnameX[RT_LABELS_SIZE];
@@ -385,6 +392,7 @@ INLINE static void rt_write_flavour(hid_t h_grp, hid_t h_grp_columns,
   H5Dwrite(dsetF, type_string_label, H5S_ALL, H5S_ALL, H5P_DEFAULT,
            names_fluxes);
   H5Dclose(dsetF);
+  H5Sclose(spaceF);
 
   /* H5Tclose(type_string_label); [> close this later <] */
 
@@ -436,11 +444,13 @@ INLINE static void rt_write_flavour(hid_t h_grp, hid_t h_grp_columns,
       factor_cred * pow(e->cosmology->a, 0.f));
 
   H5Dclose(dset_cred);
+  H5Sclose(space_cred);
 
   /* Write constituent species mass fractions */
   /* ---------------------------------------- */
 
   char names_mf[5 * RT_LABELS_SIZE];
+  memset(names_mf, 0, sizeof(names_mf));
   strcpy(names_mf + 0 * RT_LABELS_SIZE, "HI\0");
   strcpy(names_mf + 1 * RT_LABELS_SIZE, "HII\0");
   strcpy(names_mf + 2 * RT_LABELS_SIZE, "HeI\0");
@@ -454,6 +464,7 @@ INLINE static void rt_write_flavour(hid_t h_grp, hid_t h_grp_columns,
                 H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
   H5Dwrite(dset_mf, type_string_label, H5S_ALL, H5S_ALL, H5P_DEFAULT, names_mf);
   H5Dclose(dset_mf);
+  H5Sclose(space_mf);
 
   /* Clean up after yourself */
   /* ----------------------- */
