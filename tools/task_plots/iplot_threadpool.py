@@ -165,6 +165,7 @@ maxcolours = len(colours)
 with open(infile) as infid:
     head = [next(infid) for x in range(2)]
 header = head[1][2:].strip()
+# Parse the header dict safely without allowing arbitrary code execution.
 header = ast.literal_eval(header)
 nthread = int(header["num_threads"]) + 1
 CPU_CLOCK = float(header["cpufreq"]) / 1000.0

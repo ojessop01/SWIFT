@@ -35,6 +35,7 @@
 
 void test_log_parts(struct csds_writer *log) {
   struct csds_logfile_writer *d = &log->logfile;
+  /* Zero-initialise stack structs so unset fields cannot cause UB in CSDS. */
   struct engine e;
   struct cosmology cosmo;
   bzero(&e, sizeof(struct engine));
@@ -114,6 +115,7 @@ void test_log_parts(struct csds_writer *log) {
 
 void test_log_gparts(struct csds_writer *log) {
   struct csds_logfile_writer *d = &log->logfile;
+  /* Provide a valid zero-initialised cosmology for gpart acceleration scaling. */
   struct engine e;
   struct cosmology cosmo;
   bzero(&e, sizeof(struct engine));
@@ -268,6 +270,7 @@ void test_log_timestamps(struct csds_writer *log) {
 int main(int argc, char *argv[]) {
 
   /* Prepare a csds. */
+  /* Zero-initialise structs before passing them into parser and CSDS init. */
   struct csds_writer log;
   struct swift_params params;
   struct engine e;
@@ -288,7 +291,8 @@ int main(int argc, char *argv[]) {
   /* Test writing/reading timestamps. */
   test_log_timestamps(&log);
 
-  /* Record logfile name before freeing the writer. */
+  /* Format the per-rank dump path before csds_free() clears log.base_name,
+   * then remove the file after the writer has closed and unmapped it. */
   char filename[256];
   snprintf(filename, sizeof(filename), "%s_%04i.dump", log.base_name,
            engine_rank);

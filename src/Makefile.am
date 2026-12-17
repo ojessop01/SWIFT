@@ -573,6 +573,7 @@ libgrav_mpi_la_LDFLAGS = $(AM_LDFLAGS) $(MPI_LIBS) $(EXTRA_LIBS)
 libswiftsim_la_SOURCES = $(AM_SOURCES)
 libswiftsim_la_CFLAGS = $(AM_CFLAGS)
 libswiftsim_la_LDFLAGS = $(AM_LDFLAGS) $(EXTRA_LIBS) -version-info 0:0:0
+# Include AGAMA_LIBS so the shared library resolves AGAMA symbols directly.
 libswiftsim_la_LIBADD = $(GRACKLE_LIBS) $(VELOCIRAPTOR_LIBS) $(AGAMA_LIBS) libgrav.la
 
 # Sources and flags for MPI library
@@ -580,6 +581,7 @@ libswiftsim_mpi_la_SOURCES = $(AM_SOURCES)
 libswiftsim_mpi_la_CFLAGS = $(AM_CFLAGS) $(MPI_FLAGS)
 libswiftsim_mpi_la_LDFLAGS = $(AM_LDFLAGS) $(MPI_LIBS) $(EXTRA_LIBS) -version-info 0:0:0
 libswiftsim_mpi_la_SHORTNAME = mpi
+# Link the MPI build against VELOCIRAPTOR_MPI_LIBS rather than the non-MPI library.
 libswiftsim_mpi_la_LIBADD = $(GRACKLE_LIBS) $(VELOCIRAPTOR_MPI_LIBS) $(AGAMA_LIBS) $(MPI_LIBS) libgrav_mpi.la
 
 # Versioning. If any sources change then update the version_string.h file with

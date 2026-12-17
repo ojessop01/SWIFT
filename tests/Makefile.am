@@ -14,7 +14,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# Add the source directory and the non-standard paths to the included library headers to CFLAGS
+# Add the source directory and the non-standard paths to the included library headers to CFLAGS.
+# Mirror optional dependency flags from the top-level Makefile so tests build under all configure options.
 AM_CFLAGS = -I$(top_srcdir)/src $(HDF5_CPPFLAGS) $(GSL_INCS) $(FFTW_INCS) $(NUMA_INCS) $(GRACKLE_INCS) $(SUNDIALS_INCS) $(CHEALPIX_CFLAGS) $(LUSTREAPI_INCS) $(AGAMA_INCS)
 
 # Libraries every test needs on top of the SWIFT library itself

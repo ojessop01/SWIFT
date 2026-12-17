@@ -114,7 +114,8 @@ int main(int argc, char *argv[]) {
   sp.feedback_data.to_distribute.total_metal_mass = 0.f;
   sp.feedback_data.to_distribute.mass = 0.f;
 
-  /* Open EAGLE test file for reading  */
+  /* Allow the EAGLE reference path to be supplied via argv[1] or env rather
+   * than a hardcoded site path; exit 77 (Automake skip) when unavailable. */
   const char *EAGLE_fname =
       (argc > 1) ? argv[1] : getenv("SWIFT_TEST_FEEDBACK_REF");
   if (EAGLE_fname == NULL || EAGLE_fname[0] == '\0') {
@@ -276,6 +277,7 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  /* Release buffers and file handles before exiting. */
   free(line);
   fclose(EAGLE_test);
   fclose(Total_output);

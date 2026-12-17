@@ -35,6 +35,8 @@ do_make dist
 do_make distclean
 
 echo "## Building from distribution tarball"
+# Guard each step explicitly since set -e is not active and a failed cd would
+# cause git clean -fdx to run in the wrong directory.
 mkdir build || exit 1
 cd build || exit 1
 tar zxvf ../*.tar.gz || exit 1
@@ -49,6 +51,7 @@ git clean -fdx
 echo "-----------------"
 echo "Out of tree build"
 echo "-----------------"
+# Abort immediately if autogen, directory setup, or out-of-tree configure fails.
 ./autogen.sh || exit 1
 mkdir build || exit 1
 cd build || exit 1

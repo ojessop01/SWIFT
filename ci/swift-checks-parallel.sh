@@ -102,6 +102,7 @@ do_make
 do_make check
 do_make clean
 
+# Use do_configure so a failed configure aborts the job instead of building the previous configuration.
 echo "PRESSURE-ENERGY"
 do_configure --with-parmetis --disable-vec --disable-optimization --with-hydro=pressure-energy
 do_make

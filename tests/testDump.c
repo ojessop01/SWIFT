@@ -20,6 +20,7 @@
 /* Config parameters. */
 #include <config.h>
 
+/* Combine both guards so the #else stub builds whenever either feature is missing. */
 #if defined(HAVE_POSIX_FALLOCATE) && \
     defined(WITH_CSDS) /* Are we on a sensible platform? */
 
@@ -54,7 +55,8 @@ int main(int argc, char *argv[]) {
   const int num_runs = 20;
   const int chunk_size = 1000;
 
-  /* Create a unique temporary directory for the test output. */
+  /* Create a unique temporary directory via mkdtemp() to avoid filename
+   * collisions when tests run in parallel within the same second. */
   char tmpdir[] = "/tmp/SWIFT_dump_test_XXXXXX";
   if (mkdtemp(tmpdir) == NULL) {
     error("Failed to create temporary directory.");
