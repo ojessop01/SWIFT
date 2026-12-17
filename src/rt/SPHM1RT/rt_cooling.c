@@ -165,7 +165,8 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
 
   double T_cgs = rt_convert_u_to_temp(k_B_cgs, m_H_cgs, X_H, u_cgs, abundances);
 
-  double T_min_cgs = hydro_props->minimal_temperature;
+  double T_min_cgs = hydro_props->minimal_temperature *
+                     units_cgs_conversion_factor(us, UNIT_CONV_TEMPERATURE);
 
   double u_min_cgs =
       rt_convert_temp_to_u(k_B_cgs, m_H_cgs, T_min_cgs, X_H, abundances);
@@ -288,7 +289,11 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
 
     /* set radiation energy */
     float urad_new[RT_NGROUPS];
-    urad_new[0] = 0.f;
+    /* Preserve non-ionizing photon group 0 (and fixed groups) by copying all
+     * groups before updating the ionizing bands. */
+    for (int g = 0; g < RT_NGROUPS; g++) {
+      urad_new[g] = urad[g];
+    }
     if (fixphotondensity == 0) {
       for (int i = 0; i < 3; i++) {
         urad_new[i + 1] = 0.f;
@@ -303,10 +308,6 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
                                       rt_props->ionizing_photon_energy_cgs[i]);
           }
         }
-      }
-    } else {
-      for (int i = 0; i < 3; i++) {
-        urad_new[i + 1] = urad[i + 1];
       }
     }
     rt_set_physical_urad_multifrequency(p, cosmo, urad_new);
@@ -427,7 +428,9 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
     CVodeSetMaxConvFails(cvode_mem, 5000);
 
     /* Call CVode() to integrate the chemistry. */
-    CVode(cvode_mem, (realtype)dt_cgs, y, &t, CV_NORMAL);
+    const int cvode_flag = CVode(cvode_mem, (realtype)dt_cgs, y, &t, CV_NORMAL);
+    if (cvode_flag != CV_SUCCESS)
+      error("CVode failed to integrate thermochemistry (flag=%d)", cvode_flag);
 
     /* Write the output abundances to the gas cell
      * Note that species not included in the reduced
@@ -438,7 +441,8 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
       icount += 1;
     }
     if (coolingon == 1) {
-      u_cgs = (double)NV_Ith_S(y, icount);
+      /* Write CVODE's converged internal energy to u_new_cgs (committed below). */
+      u_new_cgs = fmax((double)NV_Ith_S(y, icount), u_min_cgs);
       icount += 1;
     }
 
@@ -475,7 +479,11 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
     }
     /* set radiation energy */
     float urad_new[RT_NGROUPS];
-    urad_new[0] = 0.f;
+    /* Preserve non-ionizing photon group 0 (and fixed groups) by copying all
+     * groups before updating the ionizing bands. */
+    for (int g = 0; g < RT_NGROUPS; g++) {
+      urad_new[g] = urad[g];
+    }
     if (fixphotondensity == 0) {
       for (int i = 0; i < 3; i++) {
         urad_new[i + 1] = 0.f;
@@ -490,10 +498,6 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
                                       rt_props->ionizing_photon_energy_cgs[i]);
           }
         }
-      }
-    } else {
-      for (int i = 0; i < 3; i++) {
-        urad_new[i + 1] = urad[i + 1];
       }
     }
     rt_set_physical_urad_multifrequency(p, cosmo, urad_new);

@@ -365,12 +365,14 @@ __attribute__((always_inline)) INLINE static float colibre_convert_temp_to_u(
   /* General interpolation returns u for the first (or last) element
    * but we want to extrapolate in this case. We assume that the u-T relation
    * does not change outside the table range */
+  /* Ideal-gas extrapolation outside table: u scales proportionally to T, so
+   * log10(u) shifts by +(log10(T) - log10(T_edge)). */
   if (T_index == 0 && d_T == 0.f) {
 
-    log_10_U += cooling->Temp[0] - log_10_T;
+    log_10_U += log_10_T - cooling->Temp[0];
   } else if (T_index >= colibre_cooling_N_temperature - 2 && d_T == 1.f) {
 
-    log_10_U += cooling->Temp[colibre_cooling_N_temperature - 1] - log_10_T;
+    log_10_U += log_10_T - cooling->Temp[colibre_cooling_N_temperature - 1];
   }
 
   return log_10_U;
@@ -496,7 +498,8 @@ INLINE static float colibre_electron_density_temperature(
       cooling->table.Telectron_fraction, abundance_ratio, element_H,
       colibre_cooling_N_electrontypes - 4, red_index, T_index, met_index,
       n_H_index, d_red, d_T, d_met, d_n_H, colibre_cooling_N_redshifts,
-      colibre_cooling_N_internalenergy, colibre_cooling_N_metallicity,
+      /* 2nd dimension of Telectron_fraction is temperature, not internal energy. */
+      colibre_cooling_N_temperature, colibre_cooling_N_metallicity,
       colibre_cooling_N_density, colibre_cooling_N_electrontypes);
 
   return electron_fraction * n_H_cgs;
