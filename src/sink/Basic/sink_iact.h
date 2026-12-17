@@ -311,7 +311,8 @@ runner_iact_nonsym_sinks_gas_swallow(
       nibble_mass = pj_mass_orig - sink_properties->min_gas_mass_for_nibbling;
     }
 
-    /* Transfer (dynamical) mass from the gas particle to the sink */
+    /* Transfer (dynamical) mass from the gas particle to the sink and keep
+     * the linked gparts in sync for self-gravity. */
     si->mass += nibble_mass;
     if (si->gpart != NULL) si->gpart->mass = si->mass;
     hydro_set_mass(pj, new_gas_mass);
@@ -338,6 +339,7 @@ runner_iact_nonsym_sinks_gas_swallow(
     si->v[0] = si_mom[0] / si->mass;
     si->v[1] = si_mom[1] / si->mass;
     si->v[2] = si_mom[2] / si->mass;
+    /* Sync sink gpart velocity with the updated sink momentum. */
     if (si->gpart != NULL) {
       si->gpart->v_full[0] = si->v[0];
       si->gpart->v_full[1] = si->v[1];
