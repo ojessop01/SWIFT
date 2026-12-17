@@ -134,7 +134,16 @@ void restart_write(struct engine *e, const char *filename) {
   /* Save a backup the existing restart file, if requested. */
   if (e->restart_save) restart_save_previous(filename);
 
-#ifdef WITH_MPI
+  /* Write to a temporary file first and rename atomically on success so a
+   * failed or interrupted write cannot corrupt an existing restart file. */
+  const size_t tmpname_len = strlen(filename) + 5;
+  char *tmpname = (char *)malloc(tmpname_len);
+  if (tmpname == NULL)
+    error("Failed to allocate memory for temporary restart filename.");
+  snprintf(tmpname, tmpname_len, "%s.tmp", filename);
+  unlink(tmpname);
+
+#if defined(WITH_MPI) && defined(HAVE_LUSTREAPI)
   /* Attempt to use lustre OSTs intelligently so we avoid issues with full
    * OSTs, OSTs that are not writable and making sure we only write restart
    * files using one stripe. Only relevant for MPI. */
@@ -142,10 +151,11 @@ void restart_write(struct engine *e, const char *filename) {
 
     /* Gather information about the current state of the OSTs. */
     struct swift_ost_store ost_infos;
+    memset(&ost_infos, 0, sizeof(struct swift_ost_store));
 
     /* Select good OSTs sorted by free space. */
     if (e->nodeID == 0) {
-      swift_ost_select(&ost_infos, filename, e->restart_lustre_OST_free,
+      swift_ost_select(&ost_infos, tmpname, e->restart_lustre_OST_free,
                        e->restart_lustre_OST_test, e->verbose);
     }
 
@@ -168,24 +178,27 @@ void restart_write(struct engine *e, const char *filename) {
       int offset = swift_ost_next(&ost_infos, &dummy, 1);
 
       /* And create the file with a stripe of 1 on the OST. */
-      const int result = swift_create_striped_file(filename, offset, 1, &dummy);
+      const int result = swift_create_striped_file(tmpname, offset, 1, &dummy);
       if (result != 0) message("failed to set stripe of restart file");
 
       /* Finished with this. */
       swift_ost_store_free(&ost_infos);
-    } else if (e->nodeID == 0) {
-      swift_ost_store_free(&ost_infos);
+    } else {
+      if (e->nodeID == 0) {
+        swift_ost_store_free(&ost_infos);
+        message("Disabling further lustre OST checks");
+      }
 
-      /* Don't try this again until next launch. */
-      e->snapshot_lustre_OST_checks = 0;
-      message("Disabling further lustre OST checks");
+      /* Don't try this again until next launch. Must be cleared on all ranks
+       * to keep MPI collective calls matched. */
+      e->restart_lustre_OST_checks = 0;
     }
   }
-#endif /* Lustre OST checks. */
+#endif /* WITH_MPI && HAVE_LUSTREAPI */
 
-  FILE *stream = fopen(filename, "w");
+  FILE *stream = fopen(tmpname, "w");
   if (stream == NULL)
-    error("Failed to open restart file: %s (%s)", filename, strerror(errno));
+    error("Failed to open restart file: %s (%s)", tmpname, strerror(errno));
 
   /* Dump our signature and version. */
   restart_write_blocks((void *)SWIFT_RESTART_SIGNATURE,
@@ -201,7 +214,22 @@ void restart_write(struct engine *e, const char *filename) {
                        strlen(SWIFT_RESTART_END_SIGNATURE), 1, stream,
                        "endsignature", "SWIFT end signature");
 
-  fclose(stream);
+  const int write_err = ferror(stream);
+  const int close_err = fclose(stream);
+  if (write_err || close_err != 0) {
+    const int saved_errno = errno;
+    unlink(tmpname);
+    error("Failed to close restart file: %s (%s)", filename,
+          strerror(saved_errno));
+  }
+
+  if (rename(tmpname, filename) != 0) {
+    const int saved_errno = errno;
+    unlink(tmpname);
+    error("Failed to rename temporary restart file '%s' to '%s' (%s)", tmpname,
+          filename, strerror(saved_errno));
+  }
+  free(tmpname);
 
   if (e->verbose)
     message("took %.3f %s.", clocks_from_ticks(getticks() - tic),
@@ -235,13 +263,27 @@ void restart_read(struct engine *e, const char *filename) {
         "expected '%s'",
         signature, SWIFT_RESTART_SIGNATURE);
 
+  /* Read the version header and string dynamically so differing version string
+   * lengths trigger a warning rather than a length-mismatch abort or overflow.
+   */
+  struct header version_head;
+  if (fread(&version_head, sizeof(struct header), 1, stream) != 1)
+    error("Failed to read the SWIFT version header from restart file (%s)",
+          ferror(stream) ? strerror(errno) : "unexpected end of file");
+  if (version_head.len >= FNAMELEN)
+    error("SWIFT version string in restart file is too long (%zu >= %d)",
+          version_head.len, FNAMELEN);
+
   char version[FNAMELEN];
-  int len = strlen(package_version());
-  restart_read_blocks(version, len, 1, stream, NULL, "SWIFT version");
-  version[len] = '\0';
+  if (version_head.len > 0) {
+    if (fread(version, 1, version_head.len, stream) != version_head.len)
+      error("Failed to restore SWIFT version from restart file (%s)",
+            ferror(stream) ? strerror(errno) : "unexpected end of file");
+  }
+  version[version_head.len] = '\0';
 
   /* It might work! */
-  if (strncmp(version, package_version(), len) != 0)
+  if (strcmp(version, package_version()) != 0)
     message(
         "WARNING: restoring from a different version of SWIFT.\n You have:"
         " '%s' and the restarts files are from: '%s'. This may fail"
@@ -249,7 +291,21 @@ void restart_read(struct engine *e, const char *filename) {
         package_version(), version);
 
   engine_struct_restore(e, stream);
-  fclose(stream);
+
+  /* Verify the END signature to spot truncated or misaligned restart files. */
+  const size_t end_sig_len = strlen(SWIFT_RESTART_END_SIGNATURE);
+  char end_signature[sizeof(SWIFT_RESTART_END_SIGNATURE)];
+  restart_read_blocks(end_signature, end_sig_len, 1, stream, NULL,
+                      "SWIFT end signature");
+  end_signature[end_sig_len] = '\0';
+  if (strncmp(end_signature, SWIFT_RESTART_END_SIGNATURE, end_sig_len) != 0)
+    error(
+        "Corrupted or truncated SWIFT restart file, found end signature '%s' "
+        "expected '%s'",
+        end_signature, SWIFT_RESTART_END_SIGNATURE);
+
+  if (fclose(stream) != 0)
+    error("Failed to close restart file: %s (%s)", filename, strerror(errno));
 
   if (e->verbose)
     message("took %.3f %s.", clocks_from_ticks(getticks() - tic),
@@ -276,7 +332,7 @@ void restart_read_blocks(void *ptr, size_t size, size_t nblocks, FILE *stream,
     size_t nread = fread(&head, sizeof(struct header), 1, stream);
     if (nread != 1)
       error("Failed to read the %s header from restart file (%s)", errstr,
-            strerror(errno));
+            ferror(stream) ? strerror(errno) : "unexpected end of file");
 
     /* Check that the stored length is the same as the expected one. */
     if (head.len != nblocks * size)
@@ -314,6 +370,7 @@ void restart_write_blocks(void *ptr, size_t size, size_t nblocks, FILE *stream,
 
     /* Add a preamble header. */
     struct header head;
+    memset(&head, 0, sizeof(struct header));
     head.len = nblocks * size;
     strncpy(head.label, label, LABLEN);
     head.label[LABLEN] = '\0';

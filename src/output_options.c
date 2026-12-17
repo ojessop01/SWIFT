@@ -69,6 +69,13 @@ void output_options_init(struct swift_params *parameter_file, int mpi_rank,
       message("Reading select output parameters from file '%s'",
               select_param_filename);
       parser_read_file(select_param_filename, select_output);
+      if (select_output->sectionCount >
+          OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES) {
+        error(
+            "Too many output selection sections (%d) in '%s' (maximum is %d).",
+            select_output->sectionCount, select_param_filename,
+            OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES);
+      }
     }
   }
 
@@ -134,8 +141,17 @@ void output_options_struct_restore(struct output_options *output_options,
                                    FILE *stream) {
   struct swift_params *select_output =
       (struct swift_params *)malloc(sizeof(struct swift_params));
+  if (select_output == NULL) {
+    error("Error allocating memory for select output options.");
+  }
   bzero(select_output, sizeof(struct swift_params));
   parser_struct_restore(select_output, stream);
+  if (select_output->sectionCount >
+      OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES) {
+    error("Too many output selection sections (%d) in restart (maximum is %d).",
+          select_output->sectionCount,
+          OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES);
+  }
 
   output_options->select_output = select_output;
 
@@ -186,10 +202,11 @@ enum lossy_compression_schemes output_options_get_field_compression(
 
   /* Full name for the field path */
   char field[PARSER_MAX_LINE_SIZE];
-  sprintf(field, "%.*s:%.*s_%s", FIELD_BUFFER_SIZE, snapshot_type,
-          FIELD_BUFFER_SIZE, field_name, part_type_names[ptype]);
+  snprintf(field, PARSER_MAX_LINE_SIZE, "%.*s:%.*s_%s", FIELD_BUFFER_SIZE,
+           snapshot_type, FIELD_BUFFER_SIZE, field_name,
+           part_type_names[ptype]);
 
-  char compression_level[FIELD_BUFFER_SIZE];
+  char compression_level[PARSER_MAX_LINE_SIZE];
   parser_get_opt_param_string(
       output_options->select_output, field, compression_level,
       lossy_compression_schemes_names[compression_level_current_default]);
@@ -226,10 +243,10 @@ enum lossy_compression_schemes output_options_get_ptype_default_compression(
 
   /* Full name for the default path */
   char field[PARSER_MAX_LINE_SIZE];
-  sprintf(field, "%.*s:Standard_%s", FIELD_BUFFER_SIZE, snapshot_type,
-          part_type_names[ptype]);
+  snprintf(field, PARSER_MAX_LINE_SIZE, "%.*s:Standard_%s", FIELD_BUFFER_SIZE,
+           snapshot_type, part_type_names[ptype]);
 
-  char compression_level[FIELD_BUFFER_SIZE];
+  char compression_level[PARSER_MAX_LINE_SIZE];
   parser_get_opt_param_string(
       output_params, field, compression_level,
       lossy_compression_schemes_names[compression_level_default]);
@@ -313,6 +330,12 @@ int output_options_get_num_fields_to_write(
     selection_id = output_options->select_output->sectionCount;
   }
 
+  if (selection_id < 0 ||
+      selection_id > OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES) {
+    error("Output selection index %d out of bounds (maximum is %d).",
+          selection_id, OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES);
+  }
+
   return output_options->num_fields_to_write[selection_id][ptype];
 }
 
@@ -343,24 +366,38 @@ void output_options_get_basename(const struct output_options *output_options,
     selection_id = output_options->select_output->sectionCount;
   }
 
+  if (selection_id < 0 ||
+      selection_id > OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES) {
+    error("Output selection index %d out of bounds (maximum is %d).",
+          selection_id, OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES);
+  }
+
   /* If the default keyword is found, we use the name provided
    * in the param file (not the select output!), aka. the argument
    * of the function. */
-  if (strcmp(output_options->basenames[selection_id],
-             select_output_default_basename) == 0) {
-    sprintf(basename, "%s", default_basename);
-  } else {
-    sprintf(basename, "%s", output_options->basenames[selection_id]);
+  const char *selected_basename =
+      (strcmp(output_options->basenames[selection_id],
+              select_output_default_basename) == 0)
+          ? default_basename
+          : output_options->basenames[selection_id];
+  if (snprintf(basename, FILENAME_BUFFER_SIZE, "%s", selected_basename) >=
+      FILENAME_BUFFER_SIZE) {
+    error("Snapshot basename '%s' is too long (max %d characters).",
+          selected_basename, FILENAME_BUFFER_SIZE - 1);
   }
 
   /* If the default keyword is found, we use the subdir name provided
    * in the param file (not the select output!), aka. the argument
    * of the function. */
-  if (strcmp(output_options->subdir_names[selection_id],
-             select_output_default_subdir_name) == 0) {
-    sprintf(subdir_name, "%s", default_subdirname);
-  } else {
-    sprintf(subdir_name, "%s", output_options->subdir_names[selection_id]);
+  const char *selected_subdir =
+      (strcmp(output_options->subdir_names[selection_id],
+              select_output_default_subdir_name) == 0)
+          ? default_subdirname
+          : output_options->subdir_names[selection_id];
+  if (snprintf(subdir_name, FILENAME_BUFFER_SIZE, "%s", selected_subdir) >=
+      FILENAME_BUFFER_SIZE) {
+    error("Snapshot subdir name '%s' is too long (max %d characters).",
+          selected_subdir, FILENAME_BUFFER_SIZE - 1);
   }
 }
 
@@ -389,6 +426,12 @@ void output_options_get_subsampling(
   /* Special treatment for absent `Default` section */
   if (selection_id < 0) {
     selection_id = output_options->select_output->sectionCount;
+  }
+
+  if (selection_id < 0 ||
+      selection_id > OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES) {
+    error("Output selection index %d out of bounds (maximum is %d).",
+          selection_id, OUTPUT_LIST_MAX_NUM_OF_SELECT_OUTPUT_STYLES);
   }
 
   /* If the default keyword is found, we use the subsample flag provided
