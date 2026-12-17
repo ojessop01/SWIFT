@@ -982,7 +982,7 @@ void proxy_parts_exchange_first(struct proxy *p) {
 #ifdef SWIFT_DEBUG_CHECKS_VERBOSE
     message("isent gpart data (%i) to node %i.", p->nr_gparts_out, p->nodeID);
     fflush(stdout);
-    for (int k = 0; k < p->nr_parts_out; k++)
+    for (int k = 0; k < p->nr_gparts_out; k++)
       message("sending gpart %lli, x=[%.3e %.3e %.3e], to node %i.",
               p->gparts_out[k].id_or_neg_offset, p->gparts_out[k].x[0],
               p->gparts_out[k].x[1], p->gparts_out[k].x[2], p->nodeID);

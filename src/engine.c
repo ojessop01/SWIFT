@@ -321,12 +321,22 @@ void engine_repartition_trigger(struct engine *e) {
 
       /* Gather it together with the CPU times used by the tasks in the last
        * step (and the deadtime fraction, for output). */
-      double timemem[4] = {
-          e->usertime_last_step, e->systime_last_step, (double)resident,
-          e->local_deadtime / (e->nr_threads * e->wallclock_time)};
-      double timemems[e->nr_nodes * 4];
-      MPI_Gather(timemem, 4, MPI_DOUBLE, timemems, 4, MPI_DOUBLE, 0,
-                 MPI_COMM_WORLD);
+      const double deadfrac =
+          e->wallclock_time > 0.f
+              ? e->local_deadtime / (e->nr_threads * e->wallclock_time)
+              : 0.;
+      double timemem[4] = {e->usertime_last_step, e->systime_last_step,
+                           (double)resident, deadfrac};
+      double *timemems = NULL;
+      if (e->nodeID == 0) {
+        if ((timemems = (double *)malloc(sizeof(double) * 4 * e->nr_nodes)) ==
+            NULL)
+          error("Failed to allocate timemems buffer.");
+      }
+      int res = MPI_Gather(timemem, 4, MPI_DOUBLE, timemems, 4, MPI_DOUBLE, 0,
+                           MPI_COMM_WORLD);
+      if (res != MPI_SUCCESS)
+        mpi_error(res, "Failed to gather timing and memory data.");
       if (e->nodeID == 0) {
 
         /* Get the range and mean of the two CPU times and memory. */
@@ -375,7 +385,7 @@ void engine_repartition_trigger(struct engine *e) {
         /* Are we out of balance and need to repartition? */
         /* ---------------------------------------------- */
         double abs_trigger = fabs(e->reparttype->trigger);
-        double balance = (umaxtime - umintime) / umean;
+        double balance = umean > 0. ? (umaxtime - umintime) / umean : 0.;
         if (e->reparttype->type != REPART_NONE) {
 
           /* When forced we don't care about the balance. */
@@ -451,9 +461,11 @@ void engine_repartition_trigger(struct engine *e) {
 
         fclose(timelog);
 
+        double mbalance = mmean > 0. ? (maxmem - minmem) / mmean : 0.;
         fprintf(memlog, "# %d mean resident memory: %f, balance: %f\n", e->step,
-                mmean, (maxmem - minmem) / mmean);
+                mmean, mbalance);
         fclose(memlog);
+        free(timemems);
       }
 
       /* All nodes do this together, so send to other ranks. */
@@ -669,9 +681,13 @@ void engine_exchange_proxy_multipoles(struct engine *e) {
       const int num_elements = p->cells_in[k]->mpi.pcell_size;
 
       /* Receive everything */
-      MPI_Irecv(&buffer_recv[this_recv], num_elements, multipole_mpi_type,
-                p->cells_in[k]->nodeID, p->cells_in[k]->mpi.tag, MPI_COMM_WORLD,
-                &requests[this_request]);
+      int res = MPI_Irecv(&buffer_recv[this_recv], num_elements,
+                          multipole_mpi_type, p->cells_in[k]->nodeID,
+                          p->cells_in[k]->mpi.tag, MPI_COMM_WORLD,
+                          &requests[this_request]);
+      if (res != MPI_SUCCESS)
+        mpi_error(res, "Failed to irecv multipoles from node %i.",
+                  p->cells_in[k]->nodeID);
 
       /* Move to the next slot in the buffers */
       this_recv += num_elements;
@@ -689,9 +705,13 @@ void engine_exchange_proxy_multipoles(struct engine *e) {
 
       /* Send everything (note the use of cells_in[0] to get the correct node
        * ID. */
-      MPI_Isend(&buffer_send[this_send], num_elements, multipole_mpi_type,
-                p->cells_in[0]->nodeID, p->cells_out[k]->mpi.tag,
-                MPI_COMM_WORLD, &requests[this_request]);
+      int res = MPI_Isend(&buffer_send[this_send], num_elements,
+                          multipole_mpi_type, p->cells_in[0]->nodeID,
+                          p->cells_out[k]->mpi.tag, MPI_COMM_WORLD,
+                          &requests[this_request]);
+      if (res != MPI_SUCCESS)
+        mpi_error(res, "Failed to isend multipoles to node %i.",
+                  p->cells_in[0]->nodeID);
 
       /* Move to the next slot in the buffers */
       this_send += num_elements;
@@ -701,6 +721,7 @@ void engine_exchange_proxy_multipoles(struct engine *e) {
 
   /* Wait for all the requests to arrive home */
   MPI_Status *stats = (MPI_Status *)malloc(count_requests * sizeof(MPI_Status));
+  if (stats == NULL) error("Unable to allocate memory for MPI statuses");
   int res;
   if ((res = MPI_Waitall(count_requests, requests, stats)) != MPI_SUCCESS) {
     for (int k = 0; k < count_requests; ++k) {
@@ -746,8 +767,8 @@ void engine_exchange_proxy_multipoles(struct engine *e) {
 
   /* Free everything */
   free(stats);
-  free(buffer_send);
-  free(buffer_recv);
+  swift_free("send_gravity_tensors", buffer_send);
+  swift_free("recv_gravity_tensors", buffer_recv);
   free(requests);
 
   /* How much time did this take? */

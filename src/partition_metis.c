@@ -505,7 +505,16 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
   double hsize = 0.0;
   double ssize = 0.0;
 
-  if (s->nr_gparts > 0) {
+  /* Check globally which particle types are present so all ranks enter the
+   * MPI_Allreduce calls below together. */
+  int has_types[2] = {s->nr_gparts > 0, s->nr_parts > 0 || s->nr_sparts > 0};
+  if (MPI_Allreduce(MPI_IN_PLACE, has_types, 2, MPI_INT, MPI_LOR,
+                    MPI_COMM_WORLD) != MPI_SUCCESS)
+    error("Failed to allreduce particle type presence.");
+  const int has_gparts = has_types[0];
+  const int has_parts_or_sparts = has_types[1];
+
+  if (has_gparts) {
     /* Self-gravity gets more efficient with density (see gitlab issue #640)
      * so we end up with too much weight in cells with larger numbers of
      * gparts, to suppress this we fix a upper weight limit based on a
@@ -516,11 +525,13 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
     bzero(gcounts, sizeof(double) * s->nr_cells);
     gsize = (double)sizeof(struct gpart);
 
-    mapper_data.counts = gcounts;
-    mapper_data.size = gsize;
-    threadpool_map(&s->e->threadpool, partition_accumulate_sizes_mapper_gpart,
-                   s->gparts, s->nr_gparts, sizeof(struct gpart),
-                   space_splitsize, &mapper_data);
+    if (s->nr_gparts > 0) {
+      mapper_data.counts = gcounts;
+      mapper_data.size = gsize;
+      threadpool_map(&s->e->threadpool, partition_accumulate_sizes_mapper_gpart,
+                     s->gparts, s->nr_gparts, sizeof(struct gpart),
+                     space_splitsize, &mapper_data);
+    }
 
     /* Get all the counts from all the nodes. */
     if (MPI_Allreduce(MPI_IN_PLACE, gcounts, s->nr_cells, MPI_DOUBLE, MPI_SUM,
@@ -564,6 +575,7 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
   }
 
   if (s->nr_sparts > 0) {
+    mapper_data.counts = counts;
     ssize = (double)sizeof(struct spart);
     mapper_data.size = ssize;
     threadpool_map(&s->e->threadpool, partition_accumulate_sizes_mapper_spart,
@@ -573,7 +585,7 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
 
   /* Merge the counts arrays across all nodes, if needed. Doesn't include any
    * gparts. */
-  if (s->nr_parts > 0 || s->nr_sparts > 0) {
+  if (has_parts_or_sparts) {
     if (MPI_Allreduce(MPI_IN_PLACE, counts, s->nr_cells, MPI_DOUBLE, MPI_SUM,
                       MPI_COMM_WORLD) != MPI_SUCCESS)
       error("Failed to allreduce particle cell weights.");
@@ -581,7 +593,7 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
 
   /* And merge with gravity counts. */
   double sum = 0.0;
-  if (s->nr_gparts > 0) {
+  if (has_gparts) {
     for (int k = 0; k < s->nr_cells; k++) {
       counts[k] += gcounts[k];
       sum += counts[k];
@@ -784,10 +796,6 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
                              int verbose, int *celllist,
                              const int *cell_edge_offsets, int nedges) {
 
-  int res;
-  MPI_Comm comm;
-  MPI_Comm_dup(MPI_COMM_WORLD, &comm);
-
   /* Total number of cells. */
   int ncells = s->nr_cells;
 
@@ -796,6 +804,12 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
     for (int i = 0; i < ncells; i++) celllist[i] = 0;
     return;
   }
+
+  int res;
+  MPI_Comm comm;
+  res = MPI_Comm_dup(MPI_COMM_WORLD, &comm);
+  if (res != MPI_SUCCESS)
+    mpi_error(res, "Failed to duplicate MPI_COMM_WORLD.");
 
   /* We all get one of these with the same content. It defines the ranges of
    * vertices that are found on each rank. This contiguity constraint seems to
@@ -1061,17 +1075,19 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
             nedge_local);
 
     /* Receive remaining graph data from rank 0. */
-    res = MPI_Irecv(adjncy, nedge, IDX_T, 0, 1, comm, &reqs[0]);
+    int nreq = 0;
+    res = MPI_Irecv(adjncy, nedge, IDX_T, 0, 1, comm, &reqs[nreq++]);
     if (res == MPI_SUCCESS && weights_e != NULL)
-      res = MPI_Irecv(weights_e, nedge, IDX_T, 0, 2, comm, &reqs[1]);
+      res = MPI_Irecv(weights_e, nedge, IDX_T, 0, 2, comm, &reqs[nreq++]);
     if (res == MPI_SUCCESS && weights_v != NULL)
-      res = MPI_Irecv(weights_v, nverts * ncon_in, IDX_T, 0, 3, comm, &reqs[2]);
+      res = MPI_Irecv(weights_v, nverts * ncon_in, IDX_T, 0, 3, comm,
+                      &reqs[nreq++]);
     if (refine && res == MPI_SUCCESS)
-      res += MPI_Irecv((void *)regionid, nverts, IDX_T, 0, 4, comm, &reqs[3]);
+      res = MPI_Irecv((void *)regionid, nverts, IDX_T, 0, 4, comm,
+                      &reqs[nreq++]);
     if (res != MPI_SUCCESS) mpi_error(res, "Failed to receive graph data");
 
     /* Wait for posted receives to complete. */
-    const int nreq = 1 + (weights_e != NULL) + (weights_v != NULL) + refine;
     int result;
     if ((result = MPI_Waitall(nreq, reqs, stats)) != MPI_SUCCESS) {
       for (int k = 0; k < nreq; k++) {
@@ -1289,6 +1305,7 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
   free(xadj);
   swift_free("partition_adjncy_local", adjncy);
   free(regionid);
+  MPI_Comm_free(&comm);
 }
 #endif
 
