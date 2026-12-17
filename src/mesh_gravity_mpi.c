@@ -34,7 +34,6 @@
 #include "engine.h"
 #include "error.h"
 #include "exchange_structs.h"
-#include "lock.h"
 #include "mesh_gravity_patch.h"
 #include "mesh_gravity_sort.h"
 #include "neutrino.h"
@@ -66,16 +65,22 @@ void accumulate_cell_to_local_patch(const int N, const double fac,
 
   /* If the cell is empty, then there's nothing to do
      (and the code to find the extent of the cell would fail) */
-  if (cell->grav.count == 0) return;
+  if (cell->grav.count == 0) {
+    memset(patch, 0, sizeof(struct pm_mesh_patch));
+    return;
+  }
 
   /* Initialise the local mesh patch */
   pm_mesh_patch_init(patch, cell, N, fac, dim, /*boundary_size=*/1);
+  if (patch->mesh == NULL) return;
   pm_mesh_patch_zero(patch);
 
   /* Loop over particles in this cell */
   for (int ipart = 0; ipart < cell->grav.count; ipart++) {
 
     const struct gpart *gp = &(cell->grav.parts[ipart]);
+
+    if (gp->time_bin == time_bin_inhibited) continue;
 
     /* Box wrap the particle's position to the copy nearest the cell centre */
     const double pos_x =
@@ -211,7 +216,6 @@ void mpi_mesh_accumulate_gparts_to_local_patches(
   threadpool_map(tp, accumulate_cell_to_local_patches_mapper,
                  (void *)local_cells, nr_local_cells, sizeof(int),
                  threadpool_auto_chunk_size, (void *)&data);
-  if (lock_destroy(&lock) != 0) error("Impossible to destroy lock!");
 
 #else
   error("FFTW MPI not found - unable to use distributed mesh");

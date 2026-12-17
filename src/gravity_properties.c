@@ -80,15 +80,18 @@ void gravity_props_init(struct gravity_props *p, struct swift_params *params,
     p->r_cut_min_ratio = parser_get_opt_param_float(
         params, "Gravity:r_cut_min", gravity_props_default_r_cut_min);
 
-    p->r_s = p->a_smooth * dim[0] / p->mesh_size;
-    p->r_s_inv = 1. / p->r_s;
-
     /* Some basic checks of what we read */
+    if (p->mesh_size <= 0)
+      error("The mesh side-length must be > 0.");
+
     if (p->mesh_size % 2 != 0)
       error("The mesh side-length must be an even number.");
 
     if (p->a_smooth <= 0.)
       error("The mesh smoothing scale 'a_smooth' must be > 0.");
+
+    p->r_s = p->a_smooth * dim[0] / p->mesh_size;
+    p->r_s_inv = 1. / p->r_s;
 
 #if !defined(WITH_MPI) || !defined(HAVE_MPI_FFTW)
     if (p->distributed_mesh)
@@ -246,6 +249,7 @@ void gravity_props_init(struct gravity_props *p, struct swift_params *params,
 
     p->epsilon_DM_comoving = p->epsilon_DM_max_physical;
     p->epsilon_baryon_comoving = p->epsilon_baryon_max_physical;
+    p->epsilon_nu_comoving = p->epsilon_nu_max_physical;
   }
 
   /* Adaptive softening properties */

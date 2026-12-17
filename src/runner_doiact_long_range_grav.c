@@ -121,19 +121,24 @@ void runner_do_grav_long_range_periodic(struct runner *r, struct cell *ci,
   int top_k = top->loc[2] * s->iwidth[2];
 
   /* Maximal distance any interaction can take place before the mesh kicks in,
-   * rounded up to the next integer */
-  int d =
-      ceil(max_distance * max3(s->iwidth[0], s->iwidth[1], s->iwidth[2])) + 1;
-
-  /* Ensure we don't go out of bounds */
-  if (d > s->cdim[0] / 2) d = s->cdim[0] / 2;
-  if (d > s->cdim[1] / 2) d = s->cdim[1] / 2;
-  if (d > s->cdim[2] / 2) d = s->cdim[2] / 2;
+   * rounded up to the next integer along each axis. Clamp periodic ranges so
+   * that each top-level cell is visited at most once. */
+  int d_m[3], d_p[3];
+  for (int a = 0; a < 3; ++a) {
+    const int d = (int)ceil(max_distance * s->iwidth[a]) + 1;
+    if (d >= s->cdim[a] / 2) {
+      d_m[a] = s->cdim[a] / 2;
+      d_p[a] = (s->cdim[a] - 1) / 2;
+    } else {
+      d_m[a] = d;
+      d_p[a] = d;
+    }
+  }
 
   /* Loop over plausibly useful cells */
-  for (int ii = top_i - d; ii <= top_i + d; ++ii) {
-    for (int jj = top_j - d; jj <= top_j + d; ++jj) {
-      for (int kk = top_k - d; kk <= top_k + d; ++kk) {
+  for (int ii = top_i - d_m[0]; ii <= top_i + d_p[0]; ++ii) {
+    for (int jj = top_j - d_m[1]; jj <= top_j + d_p[1]; ++jj) {
+      for (int kk = top_k - d_m[2]; kk <= top_k + d_p[2]; ++kk) {
 
         /* Box wrap */
         const int iii = (ii + s->cdim[0]) % s->cdim[0];

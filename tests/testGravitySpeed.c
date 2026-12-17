@@ -236,10 +236,11 @@ int main(int argc, char *argv[]) {
   tic = getticks();
   for (int n = 0; n < num_M2L_runs; ++n) {
 
-    gravity_M2L_nonsym(&tensors_i[n].pot,     //
-                       &tensors_j[n].m_pole,  //
-                       tensors_i[n].CoM,      //
-                       tensors_j[n].CoM,      //
+    gravity_M2L_nonsym(&tensors_i[n].pot,                  //
+                       &tensors_j[n].m_pole,               //
+                       tensors_i[n].CoM,                   //
+                       tensors_j[n].CoM,                   //
+                       tensors_i[n].m_pole.max_softening,  //
                        &grav_props, /* periodic=*/0, dim, r_s_inv);
   }
   toc = getticks();
@@ -253,10 +254,11 @@ int main(int argc, char *argv[]) {
   tic = getticks();
   for (int n = 0; n < num_M2L_runs; ++n) {
 
-    gravity_M2L_nonsym(&tensors_i[n].pot,     //
-                       &tensors_j[n].m_pole,  //
-                       tensors_i[n].CoM,      //
-                       tensors_j[n].CoM,      //
+    gravity_M2L_nonsym(&tensors_i[n].pot,                  //
+                       &tensors_j[n].m_pole,               //
+                       tensors_i[n].CoM,                   //
+                       tensors_j[n].CoM,                   //
+                       tensors_i[n].m_pole.max_softening,  //
                        &grav_props, /* periodic=*/1, dim, r_s_inv);
   }
   toc = getticks();
