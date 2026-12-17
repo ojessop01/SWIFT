@@ -49,17 +49,18 @@ struct eos_parameters {
  * @brief Returns the internal energy given density and entropy
  *
  * Since we are using a barotropic EoS, the entropy value is ignored.
- * Computes \f$u = c_0^2 \frac{1 + \left(\frac{\rho}{\rho_c}\right)^\gamma
+ * Computes \f$u = c_0^2 \frac{\sqrt{1 + \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}
  * }{\gamma - 1}\f$.
  *
  * @param density The density \f$\rho\f$.
  * @param entropy The entropy \f$A\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_internal_energy_from_entropy(const float density, const float entropy) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
   return eos.vacuum_sound_speed2 * sqrtf(1.0f + density_factor) *
          hydro_one_over_gamma_minus_one;
@@ -69,17 +70,18 @@ gas_internal_energy_from_entropy(const float density, const float entropy) {
  * @brief Returns the pressure given density and entropy
  *
  * Since we are using a barotropic EoS, the entropy value is ignored.
- * Computes \f$P = c_0^2 \left(1 +
- * \left(\frac{\rho}{\rho_c}\right)^\gamma\right)\f$.
+ * Computes \f$P = c_0^2 \rho \sqrt{1 +
+ * \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}\f$.
  *
  * @param density The density \f$\rho\f$.
  * @param entropy The entropy \f$A\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_pressure_from_entropy(const float density, const float entropy) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
   return eos.vacuum_sound_speed2 * density * sqrtf(1.0f + density_factor);
 }
@@ -88,18 +90,19 @@ gas_pressure_from_entropy(const float density, const float entropy) {
  * @brief Returns the entropy given density and pressure.
  *
  * Since we are using a barotropic EoS, the pressure value is ignored.
- * Computes \f$A = \rho^{1-\gamma}c_0^2 \left(1 +
- * \left(\frac{\rho}{\rho_c}\right)^\gamma\right)\f$.
+ * Computes \f$A = \rho^{1-\gamma} c_0^2 \sqrt{1 +
+ * \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}\f$.
  *
  * @param density The density \f$\rho\f$.
  * @param pressure The pressure \f$P\f$.
  * @return The entropy \f$A\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_entropy_from_pressure(const float density, const float pressure) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
   return eos.vacuum_sound_speed2 * pow_minus_gamma_minus_one(density) *
          sqrtf(1.0f + density_factor);
@@ -109,36 +112,41 @@ gas_entropy_from_pressure(const float density, const float pressure) {
  * @brief Returns the sound speed given density and entropy
  *
  * Since we are using a barotropic EoS, the entropy is ignored.
- * Computes \f$c = \sqrt{c_0^2 \left(1 +
- * \left(\frac{\rho}{\rho_c}\right)^\gamma\right)}\f$.
+ * Computes \f$c = \sqrt{\frac{\mathrm{d}P}{\mathrm{d}\rho}} =
+ * \sqrt{c_0^2 \frac{1 + \gamma \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}
+ * {\sqrt{1 + \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}}}\f$.
  *
  * @param density The density \f$\rho\f$.
  * @param entropy The entropy \f$A\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_soundspeed_from_entropy(const float density, const float entropy) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
-  return sqrtf(eos.vacuum_sound_speed2 * sqrtf(1.0f + density_factor));
+  return sqrtf(eos.vacuum_sound_speed2 *
+               (1.0f + hydro_gamma * density_factor) /
+               sqrtf(1.0f + density_factor));
 }
 
 /**
  * @brief Returns the entropy given density and internal energy
  *
  * Since we are using a barotropic EoS, the internal energy value is ignored.
- * Computes \f$A = \rho^{1-\gamma}c_0^2 \left(1 +
- * \left(\frac{\rho}{\rho_c}\right)^\gamma\right)\f$.
+ * Computes \f$A = \rho^{1-\gamma} c_0^2 \sqrt{1 +
+ * \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}\f$.
  *
  * @param density The density \f$\rho\f$
  * @param u The internal energy \f$u\f$
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_entropy_from_internal_energy(const float density, const float u) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
   return eos.vacuum_sound_speed2 * pow_minus_gamma_minus_one(density) *
          sqrtf(1.0f + density_factor);
@@ -148,17 +156,18 @@ gas_entropy_from_internal_energy(const float density, const float u) {
  * @brief Returns the pressure given density and internal energy
  *
  * Since we are using a barotropic EoS, the internal energy value is ignored.
- * Computes \f$P = c_0^2 \left(1 +
- * \left(\frac{\rho}{\rho_c}\right)^\gamma\right)\f$.
+ * Computes \f$P = c_0^2 \rho \sqrt{1 +
+ * \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}\f$.
  *
  * @param density The density \f$\rho\f$
  * @param u The internal energy \f$u\f$
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_pressure_from_internal_energy(const float density, const float u) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
   return eos.vacuum_sound_speed2 * density * sqrtf(1.0f + density_factor);
 }
@@ -167,18 +176,19 @@ gas_pressure_from_internal_energy(const float density, const float u) {
  * @brief Returns the internal energy given density and pressure.
  *
  * Since we are using a barotropic EoS, the pressure value is ignored.
- * Computes \f$u = c_0^2 \frac{1 + \left(\frac{\rho}{\rho_c}\right)^\gamma
+ * Computes \f$u = c_0^2 \frac{\sqrt{1 + \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}
  * }{\gamma - 1}\f$.
  *
  * @param density The density \f$\rho\f$.
  * @param pressure The pressure \f$P\f$.
  * @return The internal energy \f$u\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_internal_energy_from_pressure(const float density, const float pressure) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
   return eos.vacuum_sound_speed2 * sqrtf(1.0f + density_factor) *
          hydro_one_over_gamma_minus_one;
@@ -188,38 +198,46 @@ gas_internal_energy_from_pressure(const float density, const float pressure) {
  * @brief Returns the sound speed given density and internal energy
  *
  * Since we are using a barotropic EoS, the internal energy value is ignored.
- * Computes \f$c = \sqrt{c_0^2 \left(1 +
- * \left(\frac{\rho}{\rho_c}\right)^\gamma\right)}\f$.
+ * Computes \f$c = \sqrt{\frac{\mathrm{d}P}{\mathrm{d}\rho}} =
+ * \sqrt{c_0^2 \frac{1 + \gamma \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}
+ * {\sqrt{1 + \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}}}\f$.
  *
  * @param density The density \f$\rho\f$
  * @param u The internal energy \f$u\f$
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_soundspeed_from_internal_energy(const float density, const float u) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
-  return sqrtf(eos.vacuum_sound_speed2 * sqrtf(1.0f + density_factor));
+  return sqrtf(eos.vacuum_sound_speed2 *
+               (1.0f + hydro_gamma * density_factor) /
+               sqrtf(1.0f + density_factor));
 }
 
 /**
  * @brief Returns the sound speed given density and pressure
  *
  * Since we are using a barotropic EoS, the pressure value is ignored.
- * Computes \f$c = \sqrt{c_0^2 \left(1 +
- * \left(\frac{\rho}{\rho_c}\right)^\gamma\right)}\f$.
+ * Computes \f$c = \sqrt{\frac{\mathrm{d}P}{\mathrm{d}\rho}} =
+ * \sqrt{c_0^2 \frac{1 + \gamma \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}
+ * {\sqrt{1 + \left(\frac{\rho}{\rho_c}\right)^{2(\gamma-1)}}}}\f$.
  *
  * @param density The density \f$\rho\f$
  * @param P The pressure \f$P\f$
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_soundspeed_from_pressure(const float density, const float P) {
 
   const float density_frac = density * eos.inverse_core_density;
-  const float density_factor = pow_gamma(density_frac);
+  const float x = pow_gamma_minus_one(density_frac);
+  const float density_factor = x * x;
 
-  return sqrtf(eos.vacuum_sound_speed2 * sqrtf(1.0f + density_factor));
+  return sqrtf(eos.vacuum_sound_speed2 *
+               (1.0f + hydro_gamma * density_factor) /
+               sqrtf(1.0f + density_factor));
 }
 
 /**

@@ -64,7 +64,8 @@ enum random_number_type {
   random_number_BH_kick = 303595777LL,
   random_number_sink_swallow = 7337737777LL,
   random_number_snapshot_sampling = 6561001LL,
-  random_number_stellar_winds = 5947309451LL,
+  /* Distinct prime salt (avoiding collision with random_number_stellar_feedback). */
+  random_number_stellar_winds = 4398046511LL,
   random_number_HII_regions = 8134165677LL,
   random_number_enrichment_1 = 7245742351LL,
   random_number_enrichment_2 = 1156895281LL,
@@ -166,8 +167,8 @@ INLINE static double random_unit_interval(int64_t id,
 
   /* Start by packing the state into a sequence of 16-bit seeds for rand_r. */
   uint16_t buff[9];
-  id += type;
-  memcpy(&buff[0], &id, 8);
+  const uint64_t uid = (uint64_t)id + (uint64_t)type;
+  memcpy(&buff[0], &uid, 8);
   memcpy(&buff[4], &ti_current, 8);
 
   /* The inputs give 16 bytes of state, but we need a multiple of 6 for the
@@ -218,10 +219,13 @@ INLINE static double random_unit_interval_two_IDs(
 
   /* We need to combine the gas and star IDs such that we do not get correlation
    * for same id_star + id_gas pairs, because of this we combine everything
-   * nonlinearly */
-  int64_t input_id = (id_star * id_gas + id_star * ti_current +
-                      id_gas * ti_current * ti_current) %
-                     INT64_MAX;
+   * nonlinearly using unsigned arithmetic to avoid signed overflow UB */
+  const uint64_t u_star = (uint64_t)id_star;
+  const uint64_t u_gas = (uint64_t)id_gas;
+  const uint64_t u_ti = (uint64_t)ti_current;
+  const uint64_t mixed =
+      u_star * u_gas + u_star * u_ti + u_gas * u_ti * u_ti;
+  const int64_t input_id = (int64_t)(mixed % (uint64_t)INT64_MAX);
 
   return random_unit_interval(input_id, ti_current, type);
 }
@@ -244,8 +248,8 @@ INLINE static double random_unit_interval_part_ID_and_index(
     const enum random_number_type type) {
 
   /* For better mixing, we apply a non-linear transformation y=1+x^3 */
-  const long long index_3 = index * index * index;
-  const long long index_3_one = index_3 + 1LL;
+  const uint64_t u_idx = (uint64_t)(int64_t)index;
+  const int64_t index_3_one = (int64_t)(u_idx * u_idx * u_idx + 1ULL);
 
   return random_unit_interval_two_IDs(id, index_3_one, ti_current, type);
 }
@@ -375,9 +379,10 @@ INLINE static void random_direction_in_cone(const int64_t id_bh,
   const float rand_sin_theta =
       sqrtf(max(0.f, (1.f - rand_cos_theta) * (1.f + rand_cos_theta)));
 
-  /* Get a random equitorial angle from [0, 180] deg */
-  const float rand_phi = ((float)(2. * M_PI)) *
-                         random_unit_interval(id_bh * id_bh, ti_current, type);
+  /* Get a random equatorial angle from [0, 360) deg using a decorrelated ID */
+  const int64_t phi_id = (int64_t)((uint64_t)id_bh ^ 0x9e3779b97f4a7c15ULL);
+  const float rand_phi =
+      ((float)(2. * M_PI)) * random_unit_interval(phi_id, ti_current, type);
 
   float rand_cos_phi, rand_sin_phi;
   sincosf(rand_phi, &rand_sin_phi, &rand_cos_phi);

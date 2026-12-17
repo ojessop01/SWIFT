@@ -58,9 +58,11 @@ __attribute__((always_inline)) INLINE static float riemann_fb(float p,
     const float A = hydro_two_over_gamma_plus_one / W[0];
     const float B = hydro_gamma_minus_one_over_gamma_plus_one * W[4];
     fval = (p - W[4]) * sqrtf(A / (p + B));
-  } else {
+  } else if (W[4] > 0.0f) {
     fval = hydro_two_over_gamma_minus_one * a *
            (pow_gamma_minus_one_over_two_gamma(p / W[4]) - 1.0f);
+  } else {
+    fval = 0.0f;
   }
   return fval;
 }
@@ -149,16 +151,16 @@ __attribute__((always_inline)) INLINE static float riemann_gb(float p,
 __attribute__((always_inline)) INLINE static float riemann_guess_p(
     const float *WL, const float *WR, float vL, float vR, float aL, float aR) {
 
-  float pguess, pmin, pmax, qmax;
+  float pguess, pmin, pmax;
   float ppv;
 
   pmin = min(WL[4], WR[4]);
   pmax = max(WL[4], WR[4]);
-  qmax = pmax / pmin;
   ppv =
       0.5f * (WL[4] + WR[4]) - 0.125f * (vR - vL) * (WL[0] + WR[0]) * (aL + aR);
   ppv = max(1.e-8f, ppv);
-  if (qmax <= 2.0f && pmin <= ppv && ppv <= pmax) {
+  /* Avoid division by pmin == 0 when either side is pressureless. */
+  if (pmin > 0.0f && pmax <= 2.0f * pmin && pmin <= ppv && ppv <= pmax) {
     pguess = ppv;
   } else {
     if (ppv < pmin) {
@@ -335,9 +337,11 @@ __attribute__((always_inline)) INLINE static void riemann_solver_solve(
   vL = WL[1] * n_unit[0] + WL[2] * n_unit[1] + WL[3] * n_unit[2];
   vR = WR[1] * n_unit[0] + WR[2] * n_unit[1] + WR[3] * n_unit[2];
 
-  /* calculate sound speeds */
-  aL = sqrtf(hydro_gamma * WL[4] / WL[0]);
-  aR = sqrtf(hydro_gamma * WR[4] / WR[0]);
+  /* calculate sound speeds (safely handling vacuum density == 0) */
+  const float rhoLinv = (WL[0] > 0.0f) ? 1.0f / WL[0] : 0.0f;
+  const float rhoRinv = (WR[0] > 0.0f) ? 1.0f / WR[0] : 0.0f;
+  aL = sqrtf(hydro_gamma * WL[4] * rhoLinv);
+  aR = sqrtf(hydro_gamma * WR[4] * rhoRinv);
 
   /* check vacuum (generation) condition */
   if (riemann_is_vacuum(WL, WR, vL, vR, aL, aR)) {
@@ -353,10 +357,16 @@ __attribute__((always_inline)) INLINE static void riemann_solver_solve(
      We therefore use Brent's method if riemann_f(0) is larger than some
      value. -5 makes the iteration fail safe while almost never invoking
      the expensive Brent solver. */
-  p = 0.;
+  p = 0.0f;
+  fp = riemann_f(p, WL, WR, vL, vR, aL, aR);
+  /* Rounding near the vacuum boundary can yield f(0) >= 0 despite passing
+     riemann_is_vacuum; since f(p) is strictly increasing, treat as vacuum. */
+  if (fp >= 0.0f) {
+    riemann_solve_vacuum(WL, WR, vL, vR, aL, aR, Whalf, n_unit);
+    return;
+  }
   /* obtain a first guess for p */
   pguess = riemann_guess_p(WL, WR, vL, vR, aL, aR);
-  fp = riemann_f(p, WL, WR, vL, vR, aL, aR);
   fpguess = riemann_f(pguess, WL, WR, vL, vR, aL, aR);
   /* ok, pstar is close to 0, better use Brent's method... */
   /* we use Newton-Raphson until we find a suitable interval */
@@ -365,8 +375,10 @@ __attribute__((always_inline)) INLINE static void riemann_solver_solve(
        to use Brent's method */
     unsigned int counter = 0;
     while (fabs(p - pguess) > 1.e-6f * 0.5f * (p + pguess) && fpguess < 0.0f) {
+      const float fprime = riemann_fprime(pguess, WL, WR, aL, aR);
+      if (fprime <= 0.0f) break;
       p = pguess;
-      pguess = pguess - fpguess / riemann_fprime(pguess, WL, WR, aL, aR);
+      pguess = pguess - fpguess / fprime;
       fpguess = riemann_f(pguess, WL, WR, vL, vR, aL, aR);
       counter++;
       if (counter > 1000) {
@@ -516,9 +528,11 @@ riemann_solver_solve_middle_state(const float *WL, const float vL,
   /* variables used for finding pstar */
   float p, pguess, fp, fpguess;
 
-  /* calculate sound speeds */
-  aL = sqrtf(hydro_gamma * WL[4] / WL[0]);
-  aR = sqrtf(hydro_gamma * WR[4] / WR[0]);
+  /* calculate sound speeds (safely handling vacuum density == 0) */
+  const float rhoLinv = (WL[0] > 0.0f) ? 1.0f / WL[0] : 0.0f;
+  const float rhoRinv = (WR[0] > 0.0f) ? 1.0f / WR[0] : 0.0f;
+  aL = sqrtf(hydro_gamma * WL[4] * rhoLinv);
+  aR = sqrtf(hydro_gamma * WR[4] * rhoRinv);
 
   /* vacuum */
   /* check vacuum (generation) condition */
@@ -537,9 +551,16 @@ riemann_solver_solve_middle_state(const float *WL, const float vL,
      value. -5 makes the iteration fail safe while almost never invoking
      the expensive Brent solver. */
   p = 0.0f;
+  fp = riemann_f(p, WL, WR, vL, vR, aL, aR);
+  /* Rounding near the vacuum boundary can yield f(0) >= 0 despite passing
+     riemann_is_vacuum; since f(p) is strictly increasing, treat as vacuum. */
+  if (fp >= 0.0f) {
+    *vM = 0.0f;
+    *PM = 0.0f;
+    return;
+  }
   /* obtain a first guess for p */
   pguess = riemann_guess_p(WL, WR, vL, vR, aL, aR);
-  fp = riemann_f(p, WL, WR, vL, vR, aL, aR);
   fpguess = riemann_f(pguess, WL, WR, vL, vR, aL, aR);
   /* ok, pstar is close to 0, better use Brent's method... */
   /* we use Newton-Raphson until we find a suitable interval */
@@ -548,8 +569,10 @@ riemann_solver_solve_middle_state(const float *WL, const float vL,
        to use Brent's method */
     unsigned int counter = 0;
     while (fabs(p - pguess) > 1.e-6f * 0.5f * (p + pguess) && fpguess < 0.0f) {
+      const float fprime = riemann_fprime(pguess, WL, WR, aL, aR);
+      if (fprime <= 0.0f) break;
       p = pguess;
-      pguess = pguess - fpguess / riemann_fprime(pguess, WL, WR, aL, aR);
+      pguess = pguess - fpguess / fprime;
       fpguess = riemann_f(pguess, WL, WR, vL, vR, aL, aR);
       counter++;
       if (counter > 1000) {

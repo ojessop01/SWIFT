@@ -57,7 +57,7 @@ struct eos_parameters {
  * @param density The density \f$\rho\f$.
  * @param entropy The entropy \f$A\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline)) INLINE static float
 gas_internal_energy_from_entropy(const float density, const float entropy) {
   error("Undefined");
   return -1.;
@@ -73,7 +73,7 @@ gas_internal_energy_from_entropy(const float density, const float entropy) {
  * @param density The density \f$\rho\f$.
  * @param entropy The entropy \f$A\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_pressure_from_entropy(const float density, const float entropy) {
 
   const float parenthesis =
@@ -93,7 +93,7 @@ gas_pressure_from_entropy(const float density, const float entropy) {
  * @param pressure The pressure \f$P\f$.
  * @return The entropy \f$A\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline)) INLINE static float
 gas_entropy_from_pressure(const float density, const float pressure) {
   error("Undefined");
   return -1.;
@@ -109,7 +109,7 @@ gas_entropy_from_pressure(const float density, const float pressure) {
  * @param density The density \f$\rho\f$.
  * @param entropy The entropy \f$A\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_soundspeed_from_entropy(const float density, const float entropy) {
 
   const float P = gas_pressure_from_entropy(density, entropy);
@@ -126,7 +126,7 @@ gas_soundspeed_from_entropy(const float density, const float entropy) {
  * @param density The density \f$\rho\f$
  * @param u The internal energy \f$u\f$
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline)) INLINE static float
 gas_entropy_from_internal_energy(const float density, const float u) {
   error("Undefined");
   return -1.;
@@ -142,7 +142,7 @@ gas_entropy_from_internal_energy(const float density, const float u) {
  * @param density The density \f$\rho\f$
  * @param u The internal energy \f$u\f$
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_pressure_from_internal_energy(const float density, const float u) {
 
   const float parenthesis =
@@ -162,7 +162,7 @@ gas_pressure_from_internal_energy(const float density, const float u) {
  * @param pressure The pressure \f$P\f$.
  * @return The internal energy \f$u\f$.
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline)) INLINE static float
 gas_internal_energy_from_pressure(const float density, const float pressure) {
 
   error("Undefined");
@@ -179,7 +179,7 @@ gas_internal_energy_from_pressure(const float density, const float pressure) {
  * @param density The density \f$\rho\f$
  * @param u The internal energy \f$u\f$
  */
-__attribute__((always_inline, const)) INLINE static float
+__attribute__((always_inline, pure)) INLINE static float
 gas_soundspeed_from_internal_energy(const float density, const float u) {
 
   const float P = gas_pressure_from_internal_energy(density, u);

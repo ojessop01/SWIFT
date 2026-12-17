@@ -19,6 +19,12 @@
 #ifndef SWIFT_SIGN_H
 #define SWIFT_SIGN_H
 
+/* Standard headers. */
+#include <math.h>
+
+/* Local headers. */
+#include "inline.h"
+
 /**
  * @brief Return the sign of a floating point number
  *
@@ -29,7 +35,7 @@ __attribute__((always_inline, const)) INLINE static int signf(float x) {
 #ifdef __GNUC__
   return !signbit(x);
 #else
-  return (0.f < val) - (val < 0.f);
+  return (x >= 0.f);
 #endif
 }
 

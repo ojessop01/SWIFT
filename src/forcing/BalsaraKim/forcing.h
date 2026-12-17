@@ -29,6 +29,7 @@
 #include <string.h>
 
 /* Local includes. */
+#include "atomic.h"
 #include "engine.h"
 #include "equation_of_state.h"
 #include "error.h"
@@ -37,6 +38,7 @@
 #include "part.h"
 #include "periodic.h"
 #include "physical_constants.h"
+#include "restart.h"
 #include "space.h"
 #include "timeline.h"
 #include "timestep_sync_part.h"
@@ -106,7 +108,9 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
   const size_t t_index = terms->t_index;
 
   if ((time >= terms->times[t_index]) && (terms->final_injection == 0)) {
-    terms->counter++;
+    /* Increment atomically since forcing_hydro_terms_apply runs concurrently
+     * across runner threads. */
+    atomic_inc(&terms->counter);
 
     const double SN_loc[3] = {terms->x_SN[t_index], terms->y_SN[t_index],
                               terms->z_SN[t_index]};
@@ -114,9 +118,10 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
     const int periodic = s->periodic;
     const double dim[3] = {s->dim[0], s->dim[1], s->dim[2]};
 
-    double dx = SN_loc[0] - p->x[0];
-    double dy = SN_loc[1] - p->x[1];
-    double dz = SN_loc[2] - p->x[2];
+    /* Vector points outward from SN_loc to particle p->x. */
+    double dx = p->x[0] - SN_loc[0];
+    double dy = p->x[1] - SN_loc[1];
+    double dz = p->x[2] - SN_loc[2];
 
     if (periodic) {
       dx = nearest(dx, dim[0]);
@@ -124,7 +129,7 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
       dz = nearest(dz, dim[2]);
     }
 
-    double distance = sqrtf(dx * dx + dy * dy + dz * dz);
+    double distance = sqrt(dx * dx + dy * dy + dz * dz);
 
     if (distance <= terms->r_inj) {
       message("applying injection to particle %lld at t: %f", p->id, time);
@@ -191,16 +196,18 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
           v_new = sqrtf(2 * terms->E_inj / (p->rho * terms->V_inj));
 
           /* set the velocity */
-          xp->v_full[0] = (dx / distance) * v_new * s->e->cosmology->a;
-          xp->v_full[1] = (dy / distance) * v_new * s->e->cosmology->a;
-          xp->v_full[2] = (dz / distance) * v_new * s->e->cosmology->a;
+          if (distance > 0.0) {
+            xp->v_full[0] = (dx / distance) * v_new * s->e->cosmology->a;
+            xp->v_full[1] = (dy / distance) * v_new * s->e->cosmology->a;
+            xp->v_full[2] = (dz / distance) * v_new * s->e->cosmology->a;
 
-          /* store injected energy */
-          xp->forcing_data.forcing_injected_energy +=
-              mass * (v_new * v_new - v_old * v_old) / 2;
+            /* store injected energy */
+            xp->forcing_data.forcing_injected_energy +=
+                mass * (v_new * v_new - v_old * v_old) / 2;
 
-          /* update signal velocity based on velocity kick */
-          hydro_set_v_sig_based_on_velocity_kick(p, s->e->cosmology, v_new);
+            /* update signal velocity based on velocity kick */
+            hydro_set_v_sig_based_on_velocity_kick(p, s->e->cosmology, v_new);
+          }
           break;
 
         case forcing_balsara_kim_mechanism_set_const_v:
@@ -209,16 +216,18 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
           v_new = terms->vel_inj;
 
           /* set the velocity */
-          xp->v_full[0] = (dx / distance) * v_new * s->e->cosmology->a;
-          xp->v_full[1] = (dy / distance) * v_new * s->e->cosmology->a;
-          xp->v_full[2] = (dz / distance) * v_new * s->e->cosmology->a;
+          if (distance > 0.0) {
+            xp->v_full[0] = (dx / distance) * v_new * s->e->cosmology->a;
+            xp->v_full[1] = (dy / distance) * v_new * s->e->cosmology->a;
+            xp->v_full[2] = (dz / distance) * v_new * s->e->cosmology->a;
 
-          /* store injected energy */
-          xp->forcing_data.forcing_injected_energy +=
-              mass * (v_new * v_new - v_old * v_old) / 2;
+            /* store injected energy */
+            xp->forcing_data.forcing_injected_energy +=
+                mass * (v_new * v_new - v_old * v_old) / 2;
 
-          /* update signal velocity based on velocity kick */
-          hydro_set_v_sig_based_on_velocity_kick(p, s->e->cosmology, v_new);
+            /* update signal velocity based on velocity kick */
+            hydro_set_v_sig_based_on_velocity_kick(p, s->e->cosmology, v_new);
+          }
           break;
 
         default:
@@ -431,6 +440,13 @@ static INLINE void forcing_terms_init(struct swift_params *parameter_file,
   size_t nber_line = 0;
   while (getline(&line, &len, file) != -1) nber_line++;
 
+  /* Need at least a header line plus one SN row (avoids size_t underflow). */
+  if (nber_line < 2) {
+    free(line);
+    fclose(file);
+    error("Injection coordinate file '%s' contains no supernovae.",
+          coords_filename);
+  }
   terms->num_supernovae = nber_line - 1; /* Do not count header */
 
   /* Return to start of file and initialize time array */
@@ -440,7 +456,7 @@ static INLINE void forcing_terms_init(struct swift_params *parameter_file,
   terms->y_SN = (double *)malloc(sizeof(double) * terms->num_supernovae);
   terms->z_SN = (double *)malloc(sizeof(double) * terms->num_supernovae);
 
-  if ((!terms->times) || (!terms->z_SN)) {
+  if ((!terms->times) || (!terms->x_SN) || (!terms->y_SN) || (!terms->z_SN)) {
     error(
         "Unable to malloc output_list. "
         "Try reducing the number of lines in %s",
@@ -514,7 +530,7 @@ static INLINE void forcing_terms_init(struct swift_params *parameter_file,
   double vel_inj_cgs = 0.;
 
   /* Read injection scheme and required parameters */
-  char injection_model[20];
+  char injection_model[PARSER_MAX_LINE_SIZE];
   parser_get_param_string(parameter_file, "BalsaraKimForcing:inj_model",
                           injection_model);
   if (strcmp(injection_model, "set_u") == 0) {
@@ -571,5 +587,58 @@ static INLINE void forcing_terms_clean(struct forcing_terms *terms) {
   free(terms->x_SN);
   free(terms->y_SN);
   free(terms->z_SN);
+}
+
+/**
+ * @brief Write the SN injection arrays of the forcing terms to a restart file.
+ *
+ * The #forcing_terms struct itself has already been written.
+ *
+ * @param terms The forcing term properties
+ * @param stream The file stream
+ */
+static INLINE void forcing_terms_dump_arrays(const struct forcing_terms *terms,
+                                             FILE *stream) {
+
+  const size_t n = terms->num_supernovae;
+  restart_write_blocks(terms->times, sizeof(double), n, stream, "forcing_times",
+                       "forcing SN times");
+  restart_write_blocks(terms->x_SN, sizeof(double), n, stream, "forcing_x_SN",
+                       "forcing SN x coordinates");
+  restart_write_blocks(terms->y_SN, sizeof(double), n, stream, "forcing_y_SN",
+                       "forcing SN y coordinates");
+  restart_write_blocks(terms->z_SN, sizeof(double), n, stream, "forcing_z_SN",
+                       "forcing SN z coordinates");
+}
+
+/**
+ * @brief Restore the SN injection arrays of the forcing terms from a restart
+ * file.
+ *
+ * The #forcing_terms struct itself has already been read, so the pointers
+ * it contains are stale and get replaced here.
+ *
+ * @param terms The forcing term properties
+ * @param stream The file stream
+ */
+static INLINE void forcing_terms_restore_arrays(struct forcing_terms *terms,
+                                                FILE *stream) {
+
+  const size_t n = terms->num_supernovae;
+  terms->times = (double *)malloc(sizeof(double) * n);
+  terms->x_SN = (double *)malloc(sizeof(double) * n);
+  terms->y_SN = (double *)malloc(sizeof(double) * n);
+  terms->z_SN = (double *)malloc(sizeof(double) * n);
+  if ((!terms->times) || (!terms->x_SN) || (!terms->y_SN) || (!terms->z_SN))
+    error("Unable to allocate SN injection arrays during restart.");
+
+  restart_read_blocks(terms->times, sizeof(double), n, stream, NULL,
+                      "forcing SN times");
+  restart_read_blocks(terms->x_SN, sizeof(double), n, stream, NULL,
+                      "forcing SN x coordinates");
+  restart_read_blocks(terms->y_SN, sizeof(double), n, stream, NULL,
+                      "forcing SN y coordinates");
+  restart_read_blocks(terms->z_SN, sizeof(double), n, stream, NULL,
+                      "forcing SN z coordinates");
 }
 #endif /* SWIFT_FORCING_BALSARAKIM_H */
