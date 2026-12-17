@@ -289,6 +289,8 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
 
     /* set radiation energy */
     float urad_new[RT_NGROUPS];
+    /* Preserve non-ionizing photon group 0 (and fixed groups) by copying all
+     * groups before updating the ionizing bands. */
     for (int g = 0; g < RT_NGROUPS; g++) {
       urad_new[g] = urad[g];
     }
@@ -439,6 +441,7 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
       icount += 1;
     }
     if (coolingon == 1) {
+      /* Write CVODE's converged internal energy to u_new_cgs (committed below). */
       u_new_cgs = fmax((double)NV_Ith_S(y, icount), u_min_cgs);
       icount += 1;
     }
@@ -476,6 +479,8 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
     }
     /* set radiation energy */
     float urad_new[RT_NGROUPS];
+    /* Preserve non-ionizing photon group 0 (and fixed groups) by copying all
+     * groups before updating the ionizing bands. */
     for (int g = 0; g < RT_NGROUPS; g++) {
       urad_new[g] = urad[g];
     }

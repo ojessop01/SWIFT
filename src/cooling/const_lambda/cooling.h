@@ -231,7 +231,8 @@ __attribute__((always_inline)) INLINE static float cooling_timestep(
   const double cooling_du_dt_cgs =
       cooling_rate_cgs(cosmo, hydro_props, cooling, p);
 
-  /* Convert to internal units */
+  /* Convert physical cooling rate to internal units (no a-factor: both
+   * internal_energy and cooling_du_dt are physical here). */
   const float cooling_du_dt =
       cooling_du_dt_cgs * cooling->conv_factor_energy_rate_from_cgs;
 

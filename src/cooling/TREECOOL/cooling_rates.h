@@ -490,6 +490,8 @@ __attribute__((always_inline)) INLINE static double treecool_temperature_from_u(
 
     /* Estimate how strongly the temperature reacts to a change in n_e and damp
      * the update accordingly (as in Gadget/Arepo). */
+    /* Take fabs(T_new - T_old) in the denominator so delta_T == -1 K cannot
+     * trigger division by zero. */
     const double new_damping =
         T_new / (1. + cooling->y_He + gas->n_e) *
         fabs(gas->n_e - n_e_old) / (fabs(T_new - T_old) + 1.);
