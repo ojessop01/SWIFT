@@ -225,7 +225,8 @@ void stats_collect_part_mapper(void *map_data, int nr_parts, void *extra_data) {
     stats.ang_mom[1] += m * (x[2] * v[0] - x[0] * v[2]);
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
-    /* Collect energies. */
+    /* Collect energies (convert_*_vel already returns peculiar velocity
+     * v_pec = a * dx/dt, so no extra a^-2 factor is needed). */
     stats.E_kin += 0.5f * m *
                    (v[0] * v[0] + v[1] * v[1] +
                     v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
@@ -326,7 +327,8 @@ void stats_collect_spart_mapper(void *map_data, int nr_sparts,
     stats.ang_mom[1] += m * (x[2] * v[0] - x[0] * v[2]);
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
-    /* Collect energies. */
+    /* Collect energies (convert_*_vel already returns peculiar velocity
+     * v_pec = a * dx/dt, so no extra a^-2 factor is needed). */
     stats.E_kin += 0.5f * m *
                    (v[0] * v[0] + v[1] * v[1] +
                     v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
@@ -408,7 +410,8 @@ void stats_collect_sink_mapper(void *map_data, int nr_sinks, void *extra_data) {
     stats.ang_mom[1] += m * (x[2] * v[0] - x[0] * v[2]);
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
-    /* Collect energies. */
+    /* Collect energies (convert_*_vel already returns peculiar velocity
+     * v_pec = a * dx/dt, so no extra a^-2 factor is needed). */
     stats.E_kin += 0.5f * m *
                    (v[0] * v[0] + v[1] * v[1] +
                     v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
@@ -497,7 +500,8 @@ void stats_collect_bpart_mapper(void *map_data, int nr_bparts,
     stats.ang_mom[1] += m * (x[2] * v[0] - x[0] * v[2]);
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
-    /* Collect energies. */
+    /* Collect energies (convert_*_vel already returns peculiar velocity
+     * v_pec = a * dx/dt, so no extra a^-2 factor is needed). */
     stats.E_kin += 0.5f * m *
                    (v[0] * v[0] + v[1] * v[1] +
                     v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */
@@ -594,7 +598,8 @@ void stats_collect_gpart_mapper(void *map_data, int nr_gparts,
     stats.ang_mom[1] += m * (x[2] * v[0] - x[0] * v[2]);
     stats.ang_mom[2] += m * (x[0] * v[1] - x[1] * v[0]);
 
-    /* Collect energies. */
+    /* Collect energies (convert_*_vel already returns peculiar velocity
+     * v_pec = a * dx/dt, so no extra a^-2 factor is needed). */
     stats.E_kin += 0.5f * m *
                    (v[0] * v[0] + v[1] * v[1] +
                     v[2] * v[2]); /* 1/2 m v_pec^2 = 1/2 m (a \dot{x})^2 */

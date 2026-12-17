@@ -112,6 +112,7 @@ void lightcone_io_append_gas_output_fields(
                                  UNIT_CONV_MASS, 0.0, "on");
   lightcone_io_field_list_append(list, "ExpansionFactors", FLOAT, 1, OFFSET(a),
                                  UNIT_CONV_NO_UNITS, 0.0, "on");
+  /* Smoothing lengths scale as a^1 (comoving length), not a^0. */
   lightcone_io_field_list_append(list, "SmoothingLengths", FLOAT, 1, OFFSET(h),
                                  UNIT_CONV_LENGTH, 1.0, "on");
   lightcone_io_field_list_append(list, "Densities", FLOAT, 1, OFFSET(rho),
@@ -378,6 +379,8 @@ int lightcone_store_gas(const struct engine *e, struct lightcone_props *props,
 
       /* Check physical hydrogen number density of this particle */
 #ifdef CHEMISTRY_EAGLE
+      /* Convert comoving density to physical (a_cross^-3) before comparing to
+       * the physical hydrogen number density threshold. */
       const double density =
           hydro_get_comoving_density(p) * pow(a_cross, -3.0);
       const double proton_mass = e->physical_constants->const_proton_mass;

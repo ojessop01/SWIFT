@@ -237,6 +237,7 @@ void healpix_query_disc_range(int nside, double vec[3], double radius,
 
     /* Find range in phi which overlaps the disc in this ring:
        taken from  discphirange_at_z() in pix_tools.F90 */
+    /* Clamp radius >= pi to full sphere so cos(radius) does not wrap back up. */
     double cosang = (radius >= M_PI) ? -1.0 : cos(radius);
     double a = x0 * x0 + y0 * y0;
     double dphi = -1000.0; /* Indicates outside disc */
@@ -261,6 +262,8 @@ void healpix_query_disc_range(int nside, double vec[3], double radius,
        the range into two pieces. */
     int my_low = -1;
     int my_hi = -1;
+    /* dphi == M_PI covers the full ring (acos returns <= M_PI, so > M_PI was
+     * unreachable). */
     if (dphi >= M_PI) {
       /* Full ring */
       my_low = 0;

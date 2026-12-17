@@ -294,6 +294,8 @@ void velociraptor_convert_particles_mapper(void *map_data, int nr_gparts,
 
     swift_parts[i].type = gp->type;
 
+    /* Store original s->gparts index so group IDs map back past filtered
+     * inhibited particles. */
     swift_parts[i].index = (int)gidx;
 #ifdef WITH_MPI
     swift_parts[i].task = e->nodeID;

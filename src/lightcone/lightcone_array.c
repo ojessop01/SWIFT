@@ -80,6 +80,8 @@ void lightcone_array_init(struct lightcone_array_props *props,
 
   /* Initialise lightcones */
   props->nr_lightcones = 0;
+  /* Query Lightcone0 .. Lightcone{MAX_LIGHTCONES-1} by loop index (not
+   * nr_lightcones) and pack enabled configs into props->lightcone[0..nr-1]. */
   for (int lightcone_nr = 0; lightcone_nr < MAX_LIGHTCONES;
        lightcone_nr += 1) {
     char name[PARSER_MAX_LINE_SIZE];

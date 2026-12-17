@@ -2382,6 +2382,8 @@ void fof_find_foreign_links_mapper(void *map_data, int num_elements,
 
   /* Store links in an array local to this thread. */
   size_t local_link_count = 0;
+  /* Use the compile-time default size rather than props->group_links_size
+   * (which is mutated under lock by other mapper threads). */
   size_t local_group_links_size = max(
       (size_t)1, (size_t)fof_props_default_group_link_size / (size_t)e->nr_threads);
 
@@ -3887,6 +3889,7 @@ void fof_assign_group_ids(struct fof_props *props, struct space *s) {
   int *sendcount = (int *)calloc(nr_nodes, sizeof(int));
   int dest = 0;
   for (size_t i = 0; i < nsend; i += 1) {
+    /* Check dest < nr_nodes before dereferencing first_on_node/num_on_node. */
     while (dest < nr_nodes &&
            ((fof_index_send[i].global_root >=
              props->first_on_node[dest] + props->num_on_node[dest]) ||
