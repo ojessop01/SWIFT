@@ -571,6 +571,8 @@ __attribute__((always_inline)) INLINE static void hydro_end_density(
 
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
+      /* Each diagonal component of dv_i/dx_j receives +H (so trace div v gets
+       * +d*H). */
       const float hubble_term = i == j ? cosmo->H : 0.f;
 
       p->viscosity.velocity_gradient[i][j] *= velocity_gradient_norm;
@@ -620,6 +622,7 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_gradient(
   float unit_pressure_gradient[3] = {0.f, 0.f, 0.f};
 
   /* As this is normalised, no cosmology factor is required */
+  /* Guard against zero pressure gradient in uniform-pressure regions. */
   if (mod_pressure_gradient > 0.f) {
     const float mod_pressure_gradient_inv = 1.f / mod_pressure_gradient;
     unit_pressure_gradient[0] =

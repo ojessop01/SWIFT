@@ -531,6 +531,7 @@ __attribute__((always_inline)) INLINE static void hydro_predict_extra(
                                  v_rel[1] * gradrho[1] + v_rel[2] * gradrho[2]);
   if (W[0] != 0.0f) {
     const float rhoinv = 1.0f / W[0];
+    /* Advection term is (v_rel . grad) v_k (not v_rel_k * div v). */
     Wprime[1] = W[1] - dt_therm * (v_rel[0] * gradvx[0] + v_rel[1] * gradvx[1] +
                                    v_rel[2] * gradvx[2] + rhoinv * gradP[0]);
     Wprime[2] = W[2] - dt_therm * (v_rel[0] * gradvy[0] + v_rel[1] * gradvy[1] +
@@ -554,8 +555,8 @@ __attribute__((always_inline)) INLINE static void hydro_predict_extra(
 
   // MATTHIEU: Apply the entropy floor here.
 
-  /* add the gravitational contribution to the fluid velocity drift */
-  /* (MFV only) */
+  /* Apply the MFV gravitational velocity drift to W[1..3] before
+   * hydro_part_set_primitive_variables(p, W) overwrites p->fluid_v. */
   hydro_gizmo_mfv_extra_velocity_drift(p->v, &W[1], xp->v_full, xp->a_grav,
                                        dt_kick_grav);
 
@@ -653,6 +654,8 @@ __attribute__((always_inline)) INLINE static void hydro_kick_extra(
     p->conserved.energy =
         p->conserved.mass * gas_internal_energy_from_entropy(0.0f, 0.0f);
 #ifdef GIZMO_TOTAL_ENERGY
+    /* Preserve kinetic energy when resetting thermal energy in total-energy
+     * mode. */
     if (p->conserved.mass > 0.0f) {
       p->conserved.energy +=
           0.5f *
@@ -701,6 +704,7 @@ __attribute__((always_inline)) INLINE static void hydro_kick_extra(
       hydro_props->minimal_internal_energy / cosmo->a_factor_internal_energy;
   float min_tot_energy = min_energy * p->conserved.mass;
 #ifdef GIZMO_TOTAL_ENERGY
+  /* Compare conserved total energy against thermal floor + kinetic energy. */
   if (p->conserved.mass > 0.0f) {
     min_tot_energy += 0.5f *
                       (p->conserved.momentum[0] * p->conserved.momentum[0] +

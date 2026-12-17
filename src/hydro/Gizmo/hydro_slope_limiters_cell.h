@@ -85,6 +85,8 @@ __attribute__((always_inline)) INLINE static void hydro_slope_limit_quantity(
   float gradtrue = sqrtf(gradient[0] * gradient[0] + gradient[1] * gradient[1] +
                          gradient[2] * gradient[2]);
   if (gradtrue != 0.0f) {
+    /* Flatten gradient for isolated particles (maxr <= 0) or at local extrema
+     * (gradmax <= 0 or gradmin <= 0); never allow negative alpha. */
     if (maxr <= 0.0f) {
       gradient[0] = 0.0f;
       gradient[1] = 0.0f;

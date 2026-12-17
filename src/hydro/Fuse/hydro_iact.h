@@ -1641,6 +1641,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
       P_sum > 0.f
           ? (pressurei * pi->alpha_diff + pressurej * pj->alpha_diff) / P_sum
           : 0.5f * (pi->alpha_diff + pj->alpha_diff);
+  /* Divide thermal diffusion rate by fac_mu for gamma != 5/3 cosmology
+   * scaling. */
   const float diff_du_term = alpha_diff * delta_u *
                              (const_diffusion_alpha * v_sig_u + v_sig_P) *
                              norm_sum_G / ((rhoi + rhoj) * fac_mu);

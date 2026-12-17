@@ -761,7 +761,7 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_force(
   const float alpha_time_differential =
       source_term + (hydro_props->viscosity.alpha_min - p->alpha) * inverse_tau;
 
-  /* Update variables. */
+  /* Update and clamp artificial viscosity to [alpha_min, alpha_max]. */
   p->alpha += alpha_time_differential * dt_alpha;
   p->alpha = max(p->alpha, hydro_props->viscosity.alpha_min);
   p->alpha = min(p->alpha, hydro_props->viscosity.alpha_max);

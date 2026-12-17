@@ -1111,6 +1111,8 @@ void DOPAIR_SUBSET_BRANCH(struct runner *r, const struct cell *restrict ci,
     DOPAIR_SUBSET_NAIVE(r, ci, parts_i, ind, count, cj, shift);
 
   } else {
+    /* Dispatch hand-vectorised Gadget-2 density only for pure hydro (no
+     * auxiliary density interaction hooks). */
 #if defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) &&           \
     (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY) && defined(NONE_MHD) && \
     defined(CHEMISTRY_NONE) && defined(PRESSURE_FLOOR_NONE) &&        \
@@ -1249,6 +1251,8 @@ void DOSELF_SUBSET_BRANCH(struct runner *r, const struct cell *ci,
                           struct part *restrict parts, const int *ind,
                           const int count) {
 
+    /* Dispatch hand-vectorised Gadget-2 density only for pure hydro (no
+     * auxiliary density interaction hooks). */
 #if defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) &&           \
     (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY) && defined(NONE_MHD) && \
     defined(CHEMISTRY_NONE) && defined(PRESSURE_FLOOR_NONE) &&        \

@@ -464,6 +464,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
    * alpha from the highest pressure particle to dominate, so that the
    * diffusion limited particles always take precedence - another trick to
    * allow the scheme to work with thermal feedback. */
+  /* Fall back to unweighted average when P_i + P_j == 0, and divide thermal
+   * diffusion by fac_mu for gamma != 5/3 cosmology scaling. */
   const float P_sum = pressurei + pressurej;
   const float alpha_diff = P_sum > 0.f
                                ? (pressurei * pi->diffusion.alpha +
@@ -615,6 +617,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
    * alpha from the highest pressure particle to dominate, so that the
    * diffusion limited particles always take precedence - another trick to
    * allow the scheme to work with thermal feedback. */
+  /* Fall back to unweighted average when P_i + P_j == 0, and divide thermal
+   * diffusion by fac_mu for gamma != 5/3 cosmology scaling. */
   const float P_sum = pressurei + pressurej;
   const float alpha_diff = P_sum > 0.f
                                ? (pressurei * pi->diffusion.alpha +

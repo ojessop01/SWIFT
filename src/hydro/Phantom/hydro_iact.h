@@ -387,6 +387,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
 
   /* Diffusion term */
 
+  /* Use |fac_mu * dvdr_Hubble / r| so v_diff >= 0 (prevents anti-diffusion),
+   * and divide diff_du_term by fac_mu for gamma != 5/3 cosmology scaling. */
   const float v_diff =
       sqrtf(2.f * fabsf(pressurei - pressurej) / (rhoi + rhoj)) +
       fabsf(fac_mu * r_inv * dvdr_Hubble);
@@ -518,6 +520,8 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
   const float visc_du_term = 0.5f * visc_acc_term * dvdr_Hubble;
 
   /* Diffusion term */
+  /* Use |fac_mu * dvdr_Hubble / r| so v_diff >= 0 (prevents anti-diffusion),
+   * and divide diff_du_term by fac_mu for gamma != 5/3 cosmology scaling. */
   const float v_diff =
       sqrtf(2.f * fabsf(pressurei - pressurej) / (rhoi + rhoj)) +
       fabsf(fac_mu * r_inv * dvdr_Hubble);

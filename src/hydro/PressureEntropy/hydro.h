@@ -738,7 +738,7 @@ __attribute__((always_inline)) INLINE static void hydro_reset_predicted_values(
   /* Re-set the entropy */
   p->entropy = xp->entropy_full;
 
-  /* Re-compute the pressure */
+  /* Re-compute pressure using pressure-entropy smoothed density rho_bar. */
   const float pressure = gas_pressure_from_entropy(p->rho_bar, p->entropy);
 
   /* Compute the new sound speed */
@@ -835,6 +835,8 @@ __attribute__((always_inline)) INLINE static void hydro_end_force(
 
   p->force.h_dt *= p->h * hydro_dimension_inv;
 
+  /* Convert accumulated du/dt to dA/dt without extra a^-2 (u_dt is already in
+   * comoving internal-energy time units). */
   p->entropy_dt =
       0.5f * gas_entropy_from_internal_energy(p->rho_bar, p->entropy_dt);
 }

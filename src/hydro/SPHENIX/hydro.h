@@ -943,6 +943,8 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_force(
 
   /* This also enforces alpha_diff < alpha_diff_max */
 
+  /* Guard against zero viscosity alpha_max and clamp limit >= 0 so
+   * alpha_visc_max_ngb > alpha_max cannot drive alpha_diff negative. */
   if (hydro_props->viscosity.alpha_max > 0.f) {
     const float viscous_diffusion_limit = max(
         0.f,
