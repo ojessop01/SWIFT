@@ -75,7 +75,8 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
 
   const float gh = g->x[0] * potential->g[0] + g->x[1] * potential->g[1] +
                    g->x[2] * potential->g[2];
-  const float pot = -gh / 3.f;
+  /* Phi = -g . x so a = -grad(Phi) = +g (stored without G_newton factor). */
+  const float pot = -gh;
 
   g->a_grav[0] += potential->g[0];
   g->a_grav[1] += potential->g[1];
@@ -100,7 +101,9 @@ external_gravity_get_potential_energy(
   const float gh = g->x[0] * potential->g[0] + g->x[1] * potential->g[1] +
                    g->x[2] * potential->g[2];
 
-  return g->mass * gh;
+  /* Return specific potential energy with G_newton included (matching
+   * external_gravity_acceleration). */
+  return -phys_const->const_newton_G * gh;
 }
 
 /**

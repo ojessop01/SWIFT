@@ -167,7 +167,9 @@ void neutrino_response_init(struct neutrino_response *numesh,
 
   /* Open the hdf5 file */
   hid_t h_file = H5Fopen(filename, H5F_ACC_RDONLY, H5P_DEFAULT);
-  hid_t h_data, h_err, h_status;
+  if (h_file < 0)
+    error("Error opening transfer functions file '%s'.", filename);
+  hid_t h_data, h_err;
 
   /* Obtain the number of redshifts and wavenumbers in the file */
   hsize_t N_z;  // redshifts
@@ -229,11 +231,12 @@ void neutrino_response_init(struct neutrino_response *numesh,
   double UnitLengthCGS;
 
   /* Check if a Units group exists */
-  h_status = H5Eset_auto1(NULL, NULL);  // turn off error printing
-  h_status = H5Gget_objinfo(h_file, "/Units", 0, NULL);
+  const htri_t units_exist = H5Lexists(h_file, "/Units", H5P_DEFAULT);
+  if (units_exist < 0)
+    error("Error checking for '/Units' group in '%s'.", filename);
 
   /* If the group exists */
-  if (h_status == 0) {
+  if (units_exist > 0) {
     hid_t h_attr, h_grp;
 
     /* Open the Units group */
@@ -242,6 +245,7 @@ void neutrino_response_init(struct neutrino_response *numesh,
     /* Read the length unit in CGS units */
     h_attr = H5Aopen(h_grp, "Unit length in cgs (U_L)", H5P_DEFAULT);
     h_err = H5Aread(h_attr, H5T_NATIVE_DOUBLE, &UnitLengthCGS);
+    if (h_err < 0) error("Error reading attribute 'Unit length in cgs (U_L)'.");
     H5Aclose(h_attr);
 
     /* Close the Units group */
@@ -289,6 +293,9 @@ void neutrino_response_init(struct neutrino_response *numesh,
   if (h_err < 0) error("Error reading dataset '%s'.\n", k_name);
   H5Dclose(h_data);
 
+  /* Close the hdf5 file */
+  H5Fclose(h_file);
+
   /* Ensure that the data is ascending in time and wavenumber */
   for (hsize_t i = 1; i < N_z; i++)
     if (redshifts[i] > redshifts[i - 1]) error("Redshifts not descending.");
@@ -320,8 +327,8 @@ void neutrino_response_init(struct neutrino_response *numesh,
   const double log_a_max = log(a_max);
   const double log_k_min = log(k_min);
   const double log_k_max = log(k_max);
-  const double delta_log_a = (log_a_max - log_a_min) / timestep_length;
-  const double delta_log_k = (log_k_max - log_k_min) / wavenumber_length;
+  const double delta_log_a = (log_a_max - log_a_min) / (timestep_length - 1);
+  const double delta_log_k = (log_k_max - log_k_min) / (wavenumber_length - 1);
 
   /* Store the remapped bounding values and log spacing */
   numesh->log_a_min = log_a_min;
@@ -370,9 +377,12 @@ void neutrino_response_init(struct neutrino_response *numesh,
 
   /* Remap the transfer function ratio */
   for (hsize_t i = 0; i < timestep_length; i++) {
+    const double log_a =
+        (i == timestep_length - 1) ? log_a_max : log_a_min + i * delta_log_a;
     for (hsize_t j = 0; j < wavenumber_length; j++) {
-      double log_a = log_a_min + i * delta_log_a;
-      double log_k = log_k_min + j * delta_log_k;
+      const double log_k = (j == wavenumber_length - 1)
+                               ? log_k_max
+                               : log_k_min + j * delta_log_k;
       numesh->pt_density_ratio[wavenumber_length * i + j] =
           gsl_spline2d_eval(spline, log_k, log_a, k_acc, a_acc);
     }
@@ -449,7 +459,7 @@ void neutrino_response_apply_neutrino_response_mapper(void *map_data,
   const double u_a = data->u_a;
   const double inv_delta_log_k = data->inv_delta_log_k;
   const double log_k_min = data->log_k_min;
-  const int N_k = wavenumber_length;
+  const hsize_t N_k = wavenumber_length;
 
   /* Unpack the density ratios (background & perturbation) */
   const double bg_density_ratio = data->bg_density_ratio;
@@ -479,8 +489,31 @@ void neutrino_response_apply_neutrino_response_mapper(void *map_data,
         /* Interpolate along the k-axis */
         const double log_k = 0.5 * log(k2);
         const double log_k_steps = (log_k - log_k_min) * inv_delta_log_k;
-        const hsize_t k_index = (hsize_t)log_k_steps;
-        const double u_k = log_k_steps - k_index;
+
+#ifdef SWIFT_DEBUG_CHECKS
+        if (log_k_steps < 0.0 ||
+            log_k_steps > (double)(wavenumber_length - 1) || u_a < 0.0 ||
+            u_a > 1.0 || a_index >= timestep_length - 1)
+          error("Interpolation out of bounds error: %g %g %g %llu\n",
+                log_k_steps, u_a, sqrt(k2), (unsigned long long)a_index);
+#endif
+
+        hsize_t k_index;
+        double u_k;
+        if (log_k_steps <= 0.0) {
+          k_index = 0;
+          u_k = 0.0;
+        } else if (log_k_steps >= (double)(wavenumber_length - 1)) {
+          k_index = wavenumber_length - 2;
+          u_k = 1.0;
+        } else {
+          k_index = (hsize_t)log_k_steps;
+          u_k = log_k_steps - k_index;
+          if (k_index > wavenumber_length - 2) {
+            k_index = wavenumber_length - 2;
+            u_k = 1.0;
+          }
+        }
 
         /* Retrieve the bounding values */
         const double T11 = pt_density_ratio[N_k * a_index + k_index];
@@ -493,17 +526,10 @@ void neutrino_response_apply_neutrino_response_mapper(void *map_data,
                                  u_a * ((1.0 - u_k) * T12 + u_k * T22);
         double correction = 1.0 + pt_ratio_interp * bg_density_ratio;
 
-#ifdef SWIFT_DEBUG_CHECKS
-        if (u_k < 0 || u_a < 0 || u_k > 1 || u_a > 1 ||
-            k_index > wavenumber_length || a_index > timestep_length)
-          error("Interpolation out of bounds error: %g %g %g %g %llu %llu\n",
-                u_k, u_a, sqrt(k2), pt_ratio_interp,
-                (unsigned long long)k_index, (unsigned long long)a_index);
-#endif
-
         /* Apply to the mesh */
-        const int index =
-            N * (N_half + 1) * (x - slice_offset) + (N_half + 1) * y + z;
+        const size_t index =
+            (size_t)N * (size_t)(N_half + 1) * (size_t)(x - slice_offset) +
+            (size_t)(N_half + 1) * (size_t)y + (size_t)z;
         frho[index][0] *= correction;
         frho[index][1] *= correction;
       }
@@ -554,16 +580,23 @@ void neutrino_response_compute(const struct space *s, struct pm_mesh *mesh,
   /* Interpolate along the a-axis */
   const double log_a = log(c->a);
   const double log_a_steps = (log_a - log_a_min) * inv_delta_log_a;
-  hsize_t a_index = (hsize_t)log_a_steps;
-  double u_a = log_a_steps - a_index;
+  hsize_t a_index;
+  double u_a;
 
   /* Perform bounds checks for a */
-  if (log_a_steps < 0) {
+  if (log_a_steps <= 0.0) {
     a_index = 0;
-    u_a = 0;
-  } else if (a_index > timestep_length - 2) {
+    u_a = 0.0;
+  } else if (log_a_steps >= (double)(timestep_length - 1)) {
     a_index = timestep_length - 2;
     u_a = 1.0;
+  } else {
+    a_index = (hsize_t)log_a_steps;
+    u_a = log_a_steps - a_index;
+    if (a_index > timestep_length - 2) {
+      a_index = timestep_length - 2;
+      u_a = 1.0;
+    }
   }
 
   /* Some common factors */

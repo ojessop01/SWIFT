@@ -84,7 +84,6 @@ __attribute__((always_inline)) INLINE static float external_gravity_timestep(
 
   const float softening2 = potential->softening * potential->softening;
   const float r2 = dx * dx + dy * dy + dz * dz;
-  const float rinv = 1.f / sqrtf(r2);
   const float rinv2_softened = 1.f / (r2 + softening2);
 
   /* G * M / (r^2 + eta^2)^{3/2} */
@@ -96,15 +95,15 @@ __attribute__((always_inline)) INLINE static float external_gravity_timestep(
       (dx) * (g->v_full[0]) + (dy) * (g->v_full[1]) + (dz) * (g->v_full[2]);
 
   /* We want da/dt */
-  /* da/dt = -GM/(r^2 + \eta^2)^{3/2}  *
-   *         (\vec{v} - 3 \vec{r} \cdot \vec{v} \hat{r} /
+  /* da/dt = -GM/(r^2 + \eta^2)^{3/2} *
+   *         (\vec{v} - 3 (\vec{r} \cdot \vec{v}) \vec{r} /
    *         (r^2 + \eta^2)) */
   const float dota_x =
-      GMr32 * (3.f * drdv * dx * rinv2_softened * rinv - g->v_full[0]);
+      GMr32 * (3.f * drdv * dx * rinv2_softened - g->v_full[0]);
   const float dota_y =
-      GMr32 * (3.f * drdv * dy * rinv2_softened * rinv - g->v_full[0]);
+      GMr32 * (3.f * drdv * dy * rinv2_softened - g->v_full[1]);
   const float dota_z =
-      GMr32 * (3.f * drdv * dz * rinv2_softened * rinv - g->v_full[0]);
+      GMr32 * (3.f * drdv * dz * rinv2_softened - g->v_full[2]);
 
   const float dota_2 = dota_x * dota_x + dota_y * dota_y + dota_z * dota_z;
   const float a_2 = g->a_grav[0] * g->a_grav[0] + g->a_grav[1] * g->a_grav[1] +
