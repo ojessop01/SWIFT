@@ -287,10 +287,12 @@ INLINE static void sink_copy_properties(
  * @param p The #part that is swallowed.
  * @param xp The #xpart that is swallowed.
  * @param cosmo The current cosmological model.
+ * @param periodic Are we running with periodic boundary conditions?
+ * @param dim The box dimensions.
  */
 __attribute__((always_inline)) INLINE static void sink_swallow_part(
     struct sink *sp, const struct part *p, const struct xpart *xp,
-    const struct cosmology *cosmo) {}
+    const struct cosmology *cosmo, const int periodic, const double dim[3]) {}
 
 /**
  * @brief Update the properties of a sink particles by swallowing

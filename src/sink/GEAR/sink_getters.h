@@ -72,7 +72,7 @@ INLINE static double sink_compute_neighbour_rotation_energy_magnitude(
   double E_rot_y = p->sink_data.E_rot_neighbours[1];
   double E_rot_z = p->sink_data.E_rot_neighbours[2];
   double E_rot =
-      sqrtf(E_rot_x * E_rot_x + E_rot_y * E_rot_y + E_rot_z * E_rot_z);
+      sqrt(E_rot_x * E_rot_x + E_rot_y * E_rot_y + E_rot_z * E_rot_z);
   return E_rot;
 }
 
@@ -103,10 +103,11 @@ INLINE static float sink_get_physical_div_v_from_part(
   /* Add the missing term */
   div_v += hydro_dimension * cosmo->H;
 #elif GASOLINE_SPH
-  /* Copy the velocity divergence */
-  div_v = (1. / 3.) * (p->viscosity.velocity_gradient[0][0] +
-                       p->viscosity.velocity_gradient[1][1] +
-                       p->viscosity.velocity_gradient[2][2]);
+  /* Copy the physical velocity divergence (trace of the physical velocity
+   * gradient tensor, which already includes cosmo->a2_inv and Hubble flow). */
+  div_v = p->viscosity.velocity_gradient[0][0] +
+          p->viscosity.velocity_gradient[1][1] +
+          p->viscosity.velocity_gradient[2][2];
 #elif HOPKINS_PU_SPH
   div_v = p->density.div_v;
 #elif defined(GIZMO_MFV_SPH) || defined(GIZMO_MFM_SPH)
@@ -144,7 +145,6 @@ INLINE static float sink_get_physical_div_v_from_part(
  *
  * @param dx Comoving vector separating the two particles (pi - pj).
  * @param dv_plus_H_flow Comoving relative velocity including the Hubble flow.
- * @param r Comoving distance between the two particles.
  * @param r_cut_i Comoving cut-off radius of particle i.
  * @param mass_i Mass of particle i.
  * @param cosmo The cosmological parameters and properties
@@ -155,8 +155,8 @@ INLINE static float sink_get_physical_div_v_from_part(
  */
 __attribute__((always_inline)) INLINE static void
 sink_compute_angular_momenta_criterion(
-    const float dx[3], const float dv_plus_H_flow[3], const float r,
-    const float r_cut_i, const float mass_i, const struct cosmology *cosmo,
+    const float dx[3], const float dv_plus_H_flow[3], const float r_cut_i,
+    const float mass_i, const struct cosmology *cosmo,
     const struct gravity_props *grav_props, float *L2_kepler, float *L2_j) {
 
   /* Compute the physical relative velocity between the particles */
@@ -167,7 +167,7 @@ sink_compute_angular_momenta_criterion(
   /* Compute the physical distance between the particles */
   const float dx_physical[3] = {dx[0] * cosmo->a, dx[1] * cosmo->a,
                                 dx[2] * cosmo->a};
-  const float r_physical = r * cosmo->a;
+  const float r_cut_physical = r_cut_i * cosmo->a;
 
   /* Momentum check------------------------------------------------------- */
   /* Relative momentum of the gas */
@@ -180,12 +180,9 @@ sink_compute_angular_momenta_criterion(
           specific_angular_momentum[1] * specific_angular_momentum[1] +
           specific_angular_momentum[2] * specific_angular_momentum[2];
 
-  /* Keplerian angular speed squared */
-  const float omega_acc_2 =
-      grav_props->G_Newton * mass_i / (r_physical * r_physical * r_physical);
-
-  /*Keplerian angular momentum squared */
-  *L2_kepler = (r_cut_i * r_cut_i * r_cut_i * r_cut_i) * omega_acc_2;
+  /* Keplerian specific angular momentum squared at the physical accretion
+   * radius: L_kepler^2 = G * M * r_cut_physical. */
+  *L2_kepler = grav_props->G_Newton * mass_i * r_cut_physical;
 }
 
 /**

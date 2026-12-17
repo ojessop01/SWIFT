@@ -33,6 +33,7 @@
 #include "cooling.h"
 #include "feedback.h"
 #include "minmax.h"
+#include "periodic.h"
 #include "random.h"
 #include "sink_getters.h"
 #include "sink_part.h"
@@ -473,7 +474,9 @@ INLINE static int sink_is_forming(
   const float div_v = sink_get_physical_div_v_from_part(p, cosmo);
 
   const float h = p->h;
-  const float sink_cut_off_radius = sink_props->cut_off_radius;
+  const float sink_cut_off_radius =
+      sink_props->use_fixed_r_cut ? sink_props->cut_off_radius
+                                  : kernel_gamma * h;
   const float M_tot = sink_data->M_tot;
   const float max_potential = sink_data->max_potential;
 
@@ -485,9 +488,9 @@ INLINE static int sink_is_forming(
   const float E_tot = E_kin + E_int + E_grav;
 
   /* If density > maximal_density_threshold, and we do not overlap with other
-     sinks, form a sink. */
+     sinks (or the overlapping criterion is disabled), form a sink. */
   if (density > maximal_density_threshold &&
-      (sink_props->sink_formation_overlapping_sink_criterion &&
+      (!sink_props->sink_formation_overlapping_sink_criterion ||
        !sink_data->is_overlapping_sink)) {
     message("Gas particle %lld can form a sink !", p->id);
     return 1;
@@ -535,8 +538,9 @@ INLINE static int sink_is_forming(
     return 0;
   }
 
-  /* Smoothing length criterion */
-  if ((sink_props->sink_formation_smoothing_length_criterion) &&
+  /* Smoothing length criterion (only applies for a fixed cut-off radius) */
+  if (sink_props->use_fixed_r_cut &&
+      sink_props->sink_formation_smoothing_length_criterion &&
       (kernel_gamma * h >= sink_cut_off_radius)) {
 #ifdef SWIFT_DEBUG_CHECKS_VERBOSE
     message("[%lld] Size criterion failed!", p->id);
@@ -692,10 +696,12 @@ INLINE static void sink_copy_properties(
  * @param p The #part that is swallowed.
  * @param xp The #xpart that is swallowed.
  * @param cosmo The current cosmological model.
+ * @param periodic Are we running with periodic boundary conditions?
+ * @param dim The box dimensions.
  */
 __attribute__((always_inline)) INLINE static void sink_swallow_part(
     struct sink *sp, const struct part *p, const struct xpart *xp,
-    const struct cosmology *cosmo) {
+    const struct cosmology *cosmo, const int periodic, const double dim[3]) {
 
   /* Get the current dynamical masses */
   const float gas_mass = hydro_get_mass(p);
@@ -710,8 +716,14 @@ __attribute__((always_inline)) INLINE static void sink_swallow_part(
 
   /* Comoving and physical distance between the particles. We set our frame of
      reference on the sink particle. */
-  const float dx[3] = {p->x[0] - sp->x[0], p->x[1] - sp->x[1],
-                       p->x[2] - sp->x[2]};
+  double dx_d[3] = {p->x[0] - sp->x[0], p->x[1] - sp->x[1],
+                    p->x[2] - sp->x[2]};
+  if (periodic) {
+    dx_d[0] = nearest(dx_d[0], dim[0]);
+    dx_d[1] = nearest(dx_d[1], dim[1]);
+    dx_d[2] = nearest(dx_d[2], dim[2]);
+  }
+  const float dx[3] = {(float)dx_d[0], (float)dx_d[1], (float)dx_d[2]};
   const float dx_physical[3] = {dx[0] * cosmo->a, dx[1] * cosmo->a,
                                 dx[2] * cosmo->a};
 
@@ -951,8 +963,7 @@ INLINE static void sink_star_formation_give_new_velocity(
     const struct sink_props *sink_props) {
 
 #ifdef HAVE_LIBGSL
-  /* Those intermediate variables are the values that will be given to the star
-     and subtracted from the sink. */
+  /* Velocity offset given to the spawned star. */
   double v_given[3] = {0.0, 0.0, 0.0};
   const double G_newton = e->physical_constants->const_newton_G;
   const float rmax = si->h * kernel_gamma;
@@ -961,9 +972,15 @@ INLINE static void sink_star_formation_give_new_velocity(
 
   for (int i = 0; i < 3; ++i) {
 
-    /* Draw a random value in unform interval (0, 1] */
-    const double random_number = random_unit_interval_part_ID_and_index(
+    /* Draw a random value in [0, 1) and clamp to the open interval (0, 1) to
+     * prevent gsl_cdf_gaussian_Pinv from returning +/-INFINITY. */
+    double random_number = random_unit_interval_part_ID_and_index(
         sp->id, i, e->ti_current, (enum random_number_type)1);
+    if (random_number <= 0.0) {
+      random_number = DBL_MIN;
+    } else if (random_number >= 1.0) {
+      random_number = 1.0 - DBL_EPSILON;
+    }
 
     /* Sample a gaussian with mu=0 and sigma=sigma */
     double v_i_random = gsl_cdf_gaussian_Pinv(random_number, sigma);
@@ -1243,20 +1260,22 @@ INLINE static void sink_prepare_part_sink_formation_gas_criteria(
   }
 
   /* Physical accretion radius of part p */
-  const float r_acc_p = sink_props->cut_off_radius * cosmo->a;
-
-  /* Comoving distance of particl p */
-  const float pix[3] = {(float)(pi->x[0]), (float)(pi->x[1]),
-                        (float)(pi->x[2])};
+  const float r_cut_p = sink_props->use_fixed_r_cut ? sink_props->cut_off_radius
+                                                    : pi->h * kernel_gamma;
+  const float r_acc_p = r_cut_p * cosmo->a;
 
   /* No need to check if the particle has been flagged to form a sink or
      not. This is done in runner_prepare_part_sink_formation(). */
 
-  /* Compute the pairwise physical distance */
-  const float pjx[3] = {(float)(pj->x[0]), (float)(pj->x[1]),
-                        (float)(pj->x[2])};
-
-  const float dx[3] = {pjx[0] - pix[0], pjx[1] - pix[1], pjx[2] - pix[2]};
+  /* Compute the pairwise comoving and physical distance */
+  double dx_d[3] = {pj->x[0] - pi->x[0], pj->x[1] - pi->x[1],
+                    pj->x[2] - pi->x[2]};
+  if (e->s->periodic) {
+    dx_d[0] = nearest(dx_d[0], e->s->dim[0]);
+    dx_d[1] = nearest(dx_d[1], e->s->dim[1]);
+    dx_d[2] = nearest(dx_d[2], e->s->dim[2]);
+  }
+  const float dx[3] = {(float)dx_d[0], (float)dx_d[1], (float)dx_d[2]};
   const float dx_physical[3] = {dx[0] * cosmo->a, dx[1] * cosmo->a,
                                 dx[2] * cosmo->a};
   const float r2_physical = dx_physical[0] * dx_physical[0] +
@@ -1310,13 +1329,13 @@ INLINE static void sink_prepare_part_sink_formation_gas_criteria(
   }
 
   if (pi != pj) {
-    /* Compute rotation energies per component */
+    /* Compute rotation energies per component: E_rot = 0.5 * m * L^2 / R^2 */
     const float Dx = dx_physical[0];
     const float Dy = dx_physical[1];
     const float Dz = dx_physical[2];
-    const float R_yz = sqrtf(Dy * Dy + Dz * Dz);
-    const float R_xz = sqrtf(Dx * Dx + Dz * Dz);
-    const float R_xy = sqrtf(Dx * Dx + Dy * Dy);
+    const float R_yz2 = Dy * Dy + Dz * Dz;
+    const float R_xz2 = Dx * Dx + Dz * Dz;
+    const float R_xy2 = Dx * Dx + Dy * Dy;
     const float L_x2 =
         specific_angular_momentum[0] * specific_angular_momentum[0];
     const float L_y2 =
@@ -1324,12 +1343,12 @@ INLINE static void sink_prepare_part_sink_formation_gas_criteria(
     const float L_z2 =
         specific_angular_momentum[2] * specific_angular_momentum[2];
 
-    /* Limiting behaviour when R=0:
-                 L = R*v_phi => E_rot = 0.5*m*L^2/R = 0.5*m*R*v_phi^2.
-       So, if R = 0, then E_rot = 0. */
-    if (R_yz > 0.0) pi->sink_data.E_rot_neighbours[0] += 0.5 * mj * L_x2 / R_yz;
-    if (R_xz > 0.0) pi->sink_data.E_rot_neighbours[1] += 0.5 * mj * L_y2 / R_xz;
-    if (R_xy > 0.0) pi->sink_data.E_rot_neighbours[2] += 0.5 * mj * L_z2 / R_xy;
+    if (R_yz2 > 0.f)
+      pi->sink_data.E_rot_neighbours[0] += 0.5f * mj * L_x2 / R_yz2;
+    if (R_xz2 > 0.f)
+      pi->sink_data.E_rot_neighbours[1] += 0.5f * mj * L_y2 / R_xz2;
+    if (R_xy2 > 0.f)
+      pi->sink_data.E_rot_neighbours[2] += 0.5f * mj * L_z2 / R_xy2;
   }
   /* Shall we reset the values of the energies for the next timestep? No, it is
      done in cell_drift.c and space_init.c, for active particles. The
@@ -1369,23 +1388,24 @@ INLINE static void sink_prepare_part_sink_formation_sink_criteria(
   }
 
   /* Physical accretion radius of part p */
-  const float r_acc_p = sink_props->cut_off_radius * cosmo->a;
+  const float r_cut_p = sink_props->use_fixed_r_cut ? sink_props->cut_off_radius
+                                                    : pi->h * kernel_gamma;
+  const float r_acc_p = r_cut_p * cosmo->a;
 
-  /* Physical accretion radius of sink si */
+  /* Physical accretion radius of sink sj */
   const float rmax = sj->h * kernel_gamma;
   const float r_acc_sj = rmax * cosmo->a;
 
-  /* Comoving distance of particl p */
-  const float pix[3] = {(float)(pi->x[0]), (float)(pi->x[1]),
-                        (float)(pi->x[2])};
-
   /* Compute the pairwise physical distance */
-  const float six[3] = {(float)(sj->x[0]), (float)(sj->x[1]),
-                        (float)(sj->x[2])};
-
-  const float dx[3] = {(pix[0] - six[0]) * cosmo->a,
-                       (pix[1] - six[1]) * cosmo->a,
-                       (pix[2] - six[2]) * cosmo->a};
+  double dx_d[3] = {pi->x[0] - sj->x[0], pi->x[1] - sj->x[1],
+                    pi->x[2] - sj->x[2]};
+  if (e->s->periodic) {
+    dx_d[0] = nearest(dx_d[0], e->s->dim[0]);
+    dx_d[1] = nearest(dx_d[1], e->s->dim[1]);
+    dx_d[2] = nearest(dx_d[2], e->s->dim[2]);
+  }
+  const float dx[3] = {(float)dx_d[0] * cosmo->a, (float)dx_d[1] * cosmo->a,
+                       (float)dx_d[2] * cosmo->a};
   const float r2 = dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2];
 
   /* If forming a sink from this particle will create a sink overlapping an

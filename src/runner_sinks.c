@@ -132,7 +132,7 @@ void runner_do_sinks_gas_swallow(struct runner *r, struct cell *c, int timer) {
             lock_lock(&s->lock);
 
             /* Swallow the gas particle (i.e. update the sink properties) */
-            sink_swallow_part(sp, p, xp, e->cosmology);
+            sink_swallow_part(sp, p, xp, e->cosmology, s->periodic, s->dim);
 
             /* Release the space as we are done updating the spart */
             if (lock_unlock(&s->lock) != 0)

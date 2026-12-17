@@ -345,7 +345,7 @@ runner_iact_nonsym_sinks_sink_swallow(
     float L2_j = 0.0;      /* Relative momentum of the sink j */
     float L2_kepler = 0.0; /* Keplerian angular momentum squared */
     sink_compute_angular_momenta_criterion(
-        dx, v_plus_H_flow, r, si->h * kernel_gamma, si->mass, cosmo, grav_props,
+        dx, v_plus_H_flow, si->h * kernel_gamma, si->mass, cosmo, grav_props,
         &L2_kepler, &L2_j);
 
     /* To be accreted, the sink momentum should lower than the keplerian orbit
@@ -389,6 +389,7 @@ runner_iact_nonsym_sinks_sink_swallow(
     }
 
     /* Swallowed mass threshold--------------------------------------------- */
+    const int has_prior_eligible = (si->to_collect.mass_eligible_swallow > 0.f);
     si->to_collect.mass_eligible_swallow += sj->mass;
 
     /* Maximal mass that can be swallowed within a single timestep */
@@ -400,7 +401,7 @@ runner_iact_nonsym_sinks_sink_swallow(
        If n_IMF <= 0, then disable this criterion */
     if (sink_properties->n_IMF > 0 &&
         si->to_collect.mass_swallowed >= mass_swallow_limit &&
-        si->to_collect.mass_eligible_swallow != 0) {
+        has_prior_eligible) {
       return;
     }
 
@@ -417,7 +418,9 @@ runner_iact_nonsym_sinks_sink_swallow(
     } else {
       delta_t = get_timestep(si->time_bin, time_base);
     }
-    si->accretion_rate += sj->mass / delta_t;
+    if (delta_t > 0.0) {
+      si->accretion_rate += sj->mass / delta_t;
+    }
 
     /* The sink with the smaller mass will be merged onto the one with the
      * larger mass.
@@ -496,9 +499,11 @@ runner_iact_nonsym_sinks_gas_swallow(
    */
   if (r < f_acc_r_acc) {
     warning("Gas %lld within sink %lld inner accretion radius", pj->id, si->id);
-    /* Check if a gas particle has not been already marked to be swallowed by
-       another sink particle. */
-    if (pj->sink_data.swallow_id < si->id) {
+    /* Inner-radius accretion takes priority over outer-radius bound captures;
+     * break ties between multiple inner-radius sinks by largest ID. */
+    if (pj->sink_data.E_mec_bound > -FLT_MAX ||
+        pj->sink_data.swallow_id < si->id) {
+      pj->sink_data.E_mec_bound = -FLT_MAX;
       pj->sink_data.swallow_id = si->id;
     }
 
@@ -531,7 +536,7 @@ runner_iact_nonsym_sinks_gas_swallow(
     float L2_gas_j = 0.0;  /* Relative momentum of the gas */
     float L2_kepler = 0.0; /* Keplerian angular momentum squared */
     sink_compute_angular_momenta_criterion(
-        dx, v_plus_H_flow, r, si->h * kernel_gamma, si->mass, cosmo, grav_props,
+        dx, v_plus_H_flow, si->h * kernel_gamma, si->mass, cosmo, grav_props,
         &L2_kepler, &L2_gas_j);
 
     /* To be accreted, the gas momentum should lower than the keplerian orbit
@@ -588,6 +593,7 @@ runner_iact_nonsym_sinks_gas_swallow(
     }
 
     /* Swallowed mass threshold--------------------------------------------- */
+    const int has_prior_eligible = (si->to_collect.mass_eligible_swallow > 0.f);
     si->to_collect.mass_eligible_swallow += mj;
 
     /* Maximal mass that can be swallowed within a single timestep */
@@ -599,7 +605,7 @@ runner_iact_nonsym_sinks_gas_swallow(
        If n_IMF <= 0, then disable this criterion */
     if (sink_properties->n_IMF > 0 &&
         si->to_collect.mass_swallowed >= mass_swallow_limit &&
-        si->to_collect.mass_eligible_swallow != 0) {
+        has_prior_eligible) {
       return;
     }
 
@@ -616,7 +622,9 @@ runner_iact_nonsym_sinks_gas_swallow(
     } else {
       delta_t = get_timestep(si->time_bin, time_base);
     }
-    si->accretion_rate += mj / delta_t;
+    if (delta_t > 0.0) {
+      si->accretion_rate += mj / delta_t;
+    }
 
     /* --------------------------------------------------------------------- */
     /* Since this pair gas-sink is the most bound, keep track of the

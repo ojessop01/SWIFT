@@ -199,7 +199,8 @@ void DO_NONSYM_PAIR1_STARS_NAIVE(struct runner *r,
                                  const int limit_min_h, const int limit_max_h) {
 
 #ifdef SWIFT_DEBUG_CHECKS
-#if (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY)
+#if (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY || \
+     FUNCTION_TASK_LOOP == TASK_LOOP_STARS_PREP2)
   if (ci->nodeID != engine_rank) error("Should be run on a different node");
 #else
   if (cj->nodeID != engine_rank) error("Should be run on a different node");

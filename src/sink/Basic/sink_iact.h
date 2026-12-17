@@ -176,9 +176,10 @@ runner_iact_nonsym_sinks_sink_swallow(
   const float H = cosmo->H;
   const float a2H = a * a * H;
 
-  /* Calculate the velocity with the Hubble flow */
-  const float v_plus_H_flow[3] = {a2H * dx[0] + dv[0], a2H * dx[1] + dv[1],
-                                  a2H * dx[2] + dv[2]};
+  /* Calculate the velocity with the Hubble flow. The Hubble flow term is
+   * relative wrt sink i; since dx = si - sj, use -dx = sj - si. */
+  const float v_plus_H_flow[3] = {-a2H * dx[0] + dv[0], -a2H * dx[1] + dv[1],
+                                  -a2H * dx[2] + dv[2]};
 
   /* Binding energy check */
   /* Compute the physical relative velocity between the particles */
@@ -312,7 +313,9 @@ runner_iact_nonsym_sinks_gas_swallow(
 
     /* Transfer (dynamical) mass from the gas particle to the sink */
     si->mass += nibble_mass;
+    if (si->gpart != NULL) si->gpart->mass = si->mass;
     hydro_set_mass(pj, new_gas_mass);
+    if (pj->gpart != NULL) pj->gpart->mass = new_gas_mass;
 
     /* Add the angular momentum of the accreted gas to the sink total.
      * Note no change to gas here. The cosmological conversion factors for
@@ -335,6 +338,11 @@ runner_iact_nonsym_sinks_gas_swallow(
     si->v[0] = si_mom[0] / si->mass;
     si->v[1] = si_mom[1] / si->mass;
     si->v[2] = si_mom[2] / si->mass;
+    if (si->gpart != NULL) {
+      si->gpart->v_full[0] = si->v[0];
+      si->gpart->v_full[1] = si->v[1];
+      si->gpart->v_full[2] = si->v[2];
+    }
 
   } else { /* ends nibbling section, below comes swallowing */
 
