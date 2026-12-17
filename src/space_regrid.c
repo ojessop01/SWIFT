@@ -48,7 +48,7 @@ void space_regrid(struct space *s, int verbose) {
   /* Run through the cells and get the current h_max. */
   // tic = getticks();
   float h_max = s->cell_min / kernel_gamma / space_stretch;
-  if (nr_parts > 0) {
+  if (nr_parts > 0 || nr_sparts > 0 || nr_bparts > 0 || nr_sinks > 0) {
 
     /* Can we use the list of local non-empty top-level cells? */
     if (s->local_cells_with_particles_top != NULL) {

@@ -103,7 +103,8 @@ void cell_recursively_shift_sparts(struct cell *c,
 
       /* Inhibited stars still move with the array but no longer have a gpart...
        * so don't try to access it */
-      if (spart_to_insert->time_bin != time_bin_inhibited) {
+      if (spart_to_insert->time_bin != time_bin_inhibited &&
+          spart_to_insert->gpart != NULL) {
         spart_to_insert->gpart->id_or_neg_offset -= c->stars.count;
       }
 
@@ -385,7 +386,7 @@ struct sink *cell_add_sink(struct engine *e, struct cell *const c) {
   /* Are there any extra particles left? */
   if (top->sinks.count == top->sinks.count_total) {
 
-    error("We ran out of free sink particles!");
+    message("We ran out of free sink particles!");
 
     /* Release the local lock before exiting. */
     if (lock_unlock(&top->sinks.sink_formation_lock) != 0)
@@ -417,11 +418,15 @@ struct sink *cell_add_sink(struct engine *e, struct cell *const c) {
       if (sink_is_inhibited(&c->sinks.parts[i + 1], e)) continue;
 
 #ifdef SWIFT_DEBUG_CHECKS
-      if (c->sinks.parts[i + 1].gpart == NULL) {
+      if ((e->policy &
+           (engine_policy_self_gravity | engine_policy_external_gravity)) &&
+          c->sinks.parts[i + 1].gpart == NULL) {
         error("Incorrectly linked sink!");
       }
 #endif
-      c->sinks.parts[i + 1].gpart->id_or_neg_offset--;
+      if (c->sinks.parts[i + 1].gpart != NULL) {
+        c->sinks.parts[i + 1].gpart->id_or_neg_offset--;
+      }
     }
   }
 

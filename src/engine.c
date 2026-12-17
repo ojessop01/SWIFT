@@ -28,6 +28,7 @@
 /* Some standard headers. */
 #include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <sched.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -1474,8 +1475,8 @@ void engine_rebuild(struct engine *e, const int repartitioned,
 
   /* Set the initial completeness flag for the moving mesh (before exchange) */
   if (e->policy & engine_policy_grid) {
-    cell_grid_set_self_completeness_mapper(e->s->cells_top, e->s->nr_cells,
-                                           NULL);
+    threadpool_map(&e->threadpool, cell_grid_set_self_completeness_mapper, NULL,
+                   e->s->nr_cells, 1, threadpool_auto_chunk_size, e);
   }
 
 /* If in parallel, exchange the cell structure, top-level and neighbouring
@@ -3884,7 +3885,7 @@ void engine_recompute_displacement_constraint(struct engine *e) {
                                         0.f,
                                         e->s->sum_sink_vel_norm,
                                         e->s->sum_spart_vel_norm,
-                                        e->s->sum_spart_vel_norm,
+                                        e->s->sum_bpart_vel_norm,
                                         0.f};
 #ifdef WITH_MPI
     MPI_Allreduce(MPI_IN_PLACE, vel_norm, swift_type_count, MPI_FLOAT, MPI_SUM,
@@ -3892,8 +3893,8 @@ void engine_recompute_displacement_constraint(struct engine *e) {
 #endif
 
     /* Get the counts of each particle types */
-    const long long total_nr_baryons =
-        e->total_nr_parts + e->total_nr_sparts + e->total_nr_bparts;
+    const long long total_nr_baryons = e->total_nr_parts + e->total_nr_sinks +
+                                       e->total_nr_sparts + e->total_nr_bparts;
     const long long total_nr_dm_gparts =
         e->total_nr_gparts - e->total_nr_DM_background_gparts -
         e->total_nr_neutrino_gparts - total_nr_baryons;
@@ -3995,12 +3996,20 @@ void engine_recompute_displacement_constraint(struct engine *e) {
   dt_mesh = min(dt_mesh, e->dt_max);
 
   /* Convert to integer time */
-  integertime_t new_dti = (integertime_t)(dt_mesh * e->time_base_inv);
+  const double new_dti_double = dt_mesh * e->time_base_inv;
+  integertime_t new_dti;
+  if (isnan(new_dti_double) || new_dti_double <= 0.0) {
+    new_dti = 0;
+  } else if (new_dti_double >= (double)max_nr_timesteps) {
+    new_dti = max_nr_timesteps;
+  } else {
+    new_dti = (integertime_t)new_dti_double;
+  }
 
   /* Find the max integer time-step on the timeline below new_dti */
   integertime_t dti_timeline = max_nr_timesteps;
   while (new_dti < dti_timeline) dti_timeline /= ((integertime_t)2);
-  new_dti = dti_timeline;
+  new_dti = max(dti_timeline, get_integer_timestep(1));
 
   /* Make sure we are allowed to increase the timestep size */
   const integertime_t current_dti = e->step > 0 ? old_dti : max_nr_timesteps;
@@ -4065,6 +4074,7 @@ void engine_clean(struct engine *e, const int fof, const int restart) {
   if (e->policy & engine_policy_csds) {
     csds_free(e->csds);
     free(e->csds);
+    e->csds = NULL;
   }
 #endif
   scheduler_clean(&e->sched);
@@ -4146,9 +4156,6 @@ void engine_clean(struct engine *e, const int fof, const int restart) {
     if (e->output_list_stf) free((void *)e->output_list_stf);
     if (e->output_list_los) free((void *)e->output_list_los);
     if (e->output_list_ps) free((void *)e->output_list_ps);
-#ifdef WITH_CSDS
-    if (e->policy & engine_policy_csds) free((void *)e->csds);
-#endif
     free(e->s);
   }
 }

@@ -102,11 +102,9 @@ __attribute__((always_inline)) INLINE static integertime_t timestep_limit_part(
     const integertime_t dti_old = ti_end_old - ti_beg_old;
     const integertime_t dti_new = get_integer_timestep(new_bin);
 
-    /* Let's now search for the starting point of the new step */
-    int k = 0;
-    while (ti_beg_old + k * dti_new <= ti_current) k++;
-
-    const integertime_t ti_beg_new = ti_beg_old + (k - 1) * dti_new;
+    /* Compute the starting point of the new step directly in O(1) */
+    const integertime_t k = (ti_current - ti_beg_old) / dti_new;
+    const integertime_t ti_beg_new = ti_beg_old + k * dti_new;
 
     /* End of the old half step */
     const integertime_t ti_end_half_old = ti_beg_old + dti_old / 2;

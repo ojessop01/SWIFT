@@ -335,8 +335,12 @@ void engine_split_gas_particles(struct engine *e) {
 #ifdef WITH_MPI
   MPI_Exscan(&expected_count_id, &offset_id, 1, MPI_LONG_LONG_INT, MPI_SUM,
              MPI_COMM_WORLD);
+  if (engine_rank == 0) offset_id = 0;
 #endif
-  offset_id += e->max_parts_id + 1;
+  /* Ensure the starting ID is strictly above e->max_parts_id and preserves odd
+   * parity for gas particles. */
+  const long long first_id = (e->max_parts_id + 1) | 1LL;
+  offset_id += first_id;
 
   /* Store the new maximal id */
   e->max_parts_id = offset_id + expected_count_id;
@@ -498,6 +502,7 @@ void engine_init_split_gas_particles(struct engine *e) {
     char extra_split_logger_filename[256];
     sprintf(extra_split_logger_filename, "splits/splits_%04d.txt", engine_rank);
     FILE *extra_split_logger = fopen(extra_split_logger_filename, "w");
+    if (extra_split_logger == NULL) error("Error opening split logger file!");
     fprintf(extra_split_logger, "# %12s %20s %20s %20s %20s\n", "Step", "ID",
             "Progenitor", "Count", "Tree");
 

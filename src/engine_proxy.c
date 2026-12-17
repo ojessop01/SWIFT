@@ -245,43 +245,49 @@ void engine_makeproxies(struct engine *e) {
   for (int k = 0; k < e->nr_nodes; k++) e->proxy_ind[k] = -1;
   e->nr_proxies = 0;
 
-  /* Compute how many cells away we need to walk */
-  int delta_cells = 1; /*hydro case */
+  /* Compute how many cells away we need to walk along each axis */
+  int delta_cells[3] = {1, 1, 1}; /* hydro case */
 
   /* Gravity needs to take the opening angle into account */
   if (with_gravity) {
     const double distance = 2. * r_max / theta_crit;
-    delta_cells = (int)(distance / cells[0].dmin) + 1;
+    for (int d = 0; d < 3; d++) {
+      const double delta_d = distance / cell_width[d] + 1.;
+      delta_cells[d] = (delta_d > cdim[d]) ? cdim[d] : (int)delta_d;
+    }
   }
 
   /* Turn this into upper and lower bounds for loops */
-  int delta_m = delta_cells;
-  int delta_p = delta_cells;
+  int delta_m[3] = {delta_cells[0], delta_cells[1], delta_cells[2]};
+  int delta_p[3] = {delta_cells[0], delta_cells[1], delta_cells[2]};
 
   /* Special case where every cell is in range of every other one */
-  if (periodic) {
-    if (delta_cells >= cdim[0] / 2) {
-      if (cdim[0] % 2 == 0) {
-        delta_m = cdim[0] / 2;
-        delta_p = cdim[0] / 2 - 1;
-      } else {
-        delta_m = cdim[0] / 2;
-        delta_p = cdim[0] / 2;
+  for (int d = 0; d < 3; d++) {
+    if (periodic) {
+      if (delta_cells[d] >= cdim[d] / 2) {
+        if (cdim[d] % 2 == 0) {
+          delta_m[d] = cdim[d] / 2;
+          delta_p[d] = cdim[d] / 2 - 1;
+        } else {
+          delta_m[d] = cdim[d] / 2;
+          delta_p[d] = cdim[d] / 2;
+        }
       }
-    }
-  } else {
-    if (delta_cells > cdim[0]) {
-      delta_m = cdim[0];
-      delta_p = cdim[0];
+    } else {
+      if (delta_cells[d] > cdim[d]) {
+        delta_m[d] = cdim[d];
+        delta_p[d] = cdim[d];
+      }
     }
   }
 
   /* Let's be verbose about this choice */
   if (e->verbose)
     message(
-        "Looking for proxies up to %d top-level cells away (delta_m=%d "
-        "delta_p=%d)",
-        delta_cells, delta_m, delta_p);
+        "Looking for proxies up to [%d, %d, %d] top-level cells away "
+        "(delta_m=[%d, %d, %d] delta_p=[%d, %d, %d])",
+        delta_cells[0], delta_cells[1], delta_cells[2], delta_m[0], delta_m[1],
+        delta_m[2], delta_p[0], delta_p[1], delta_p[2]);
 
   /* Loop over each cell in the space. */
   for (int i = 0; i < cdim[0]; i++) {
@@ -292,15 +298,15 @@ void engine_makeproxies(struct engine *e) {
         const int cid = cell_getid(cdim, i, j, k);
 
         /* Loop over all its neighbours neighbours in range. */
-        for (int ii = -delta_m; ii <= delta_p; ii++) {
+        for (int ii = -delta_m[0]; ii <= delta_p[0]; ii++) {
           int iii = i + ii;
           if (!periodic && (iii < 0 || iii >= cdim[0])) continue;
           iii = (iii + cdim[0]) % cdim[0];
-          for (int jj = -delta_m; jj <= delta_p; jj++) {
+          for (int jj = -delta_m[1]; jj <= delta_p[1]; jj++) {
             int jjj = j + jj;
             if (!periodic && (jjj < 0 || jjj >= cdim[1])) continue;
             jjj = (jjj + cdim[1]) % cdim[1];
-            for (int kk = -delta_m; kk <= delta_p; kk++) {
+            for (int kk = -delta_m[2]; kk <= delta_p[2]; kk++) {
               int kkk = k + kk;
               if (!periodic && (kkk < 0 || kkk >= cdim[2])) continue;
               kkk = (kkk + cdim[2]) % cdim[2];
