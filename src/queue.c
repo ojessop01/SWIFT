@@ -118,7 +118,7 @@ void queue_get_incoming(struct queue *q) {
 
     /* Is there a next element? */
     const int ind = q->first_incoming % queue_incoming_size;
-    if (q->tid_incoming[ind] < 0) break;
+    if (__atomic_load_n(&q->tid_incoming[ind], __ATOMIC_ACQUIRE) < 0) break;
 
     /* Get the next offset off the DEQ. */
     const int offset = atomic_swap(&q->tid_incoming[ind], -1);
@@ -139,8 +139,8 @@ void queue_get_incoming(struct queue *q) {
     /* Drop the task at the end of the queue. */
     entries[q->count].tid = offset;
     entries[q->count].weight = q->tasks[offset].weight;
-    q->count += 1;
-    atomic_dec(&q->count_incoming);
+    __atomic_store_n(&q->count, q->count + 1, __ATOMIC_RELEASE);
+    __atomic_fetch_sub(&q->count_incoming, 1U, __ATOMIC_RELEASE);
 
     /* Re-heap by bubbling up the new (last) element. */
     queue_bubble_up(q, q->count - 1);
@@ -161,6 +161,10 @@ void queue_get_incoming(struct queue *q) {
  * @param t The #task.
  */
 void queue_insert(struct queue *q, struct task *t) {
+  /* Increase the incoming count before making the entry visible so
+   * queue_get_incoming can never underflow count_incoming. */
+  __atomic_fetch_add(&q->count_incoming, 1U, __ATOMIC_RELEASE);
+
   /* Get an index in the DEQ. */
   const int ind = atomic_inc(&q->last_incoming) % queue_incoming_size;
 
@@ -181,9 +185,6 @@ void queue_insert(struct queue *q, struct task *t) {
       }
     }
   }
-
-  /* Increase the incoming count. */
-  atomic_inc(&q->count_incoming);
 }
 
 /**
@@ -282,7 +283,8 @@ struct task *queue_gettask(struct queue *q, const struct task *prev,
   if (ind < old_qcount) {
 
     /* Another one bites the dust. */
-    const int qcount = q->count -= 1;
+    const int qcount = q->count - 1;
+    __atomic_store_n(&q->count, qcount, __ATOMIC_RELEASE);
 
     /* Get a pointer on the task that we want to return. */
     res = &qtasks[entries[ind].tid];

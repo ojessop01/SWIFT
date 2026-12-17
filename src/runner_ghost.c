@@ -2062,13 +2062,14 @@ void runner_do_sinks_density_ghost(struct runner *r, struct cell *c,
 
         error("Smoothing length failed to converge on %i particles.", scount);
       }
-
-      /* Be clean */
-      free(left);
-      free(right);
-      free(sid);
-      free(h_0);
     }
+
+    /* Always free temporary search buffers, including when use_fixed_r_cut
+     * skips the smoothing-length loop above. */
+    free(left);
+    free(right);
+    free(sid);
+    free(h_0);
 
     /* We need one more quick loop over the sinks to run prepare_swallow */
     for (int i = 0; i < c->sinks.count; i++) {

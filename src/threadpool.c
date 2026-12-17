@@ -25,6 +25,7 @@
 #include <limits.h>
 #include <math.h>
 #include <sched.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef SWIFT_DEBUG_THREADPOOL
@@ -42,6 +43,15 @@
 
 /* Keys for thread specific data. */
 static pthread_key_t threadpool_tid;
+static pthread_once_t threadpool_tid_once = PTHREAD_ONCE_INIT;
+
+/**
+ * @brief Create the pthread key for threadpool thread IDs once.
+ */
+static void threadpool_tid_key_create(void) {
+  if (pthread_key_create(&threadpool_tid, NULL) != 0)
+    error("Failed to create threadpool_tid key.");
+}
 
 /* Affinity mask shared by all threads, and if set. */
 #ifdef HAVE_SETAFFINITY
@@ -147,9 +157,9 @@ void threadpool_dump_log(struct threadpool *tp, const char *filename,
  */
 static void threadpool_chomp(struct threadpool *tp, int tid) {
 
-  /* Store the thread ID as thread specific data. */
-  int localtid = tid;
-  pthread_setspecific(threadpool_tid, &localtid);
+  /* Store the thread ID directly in thread specific data (offset by +1 so
+   * NULL represents an unset key, avoiding dangling stack pointers). */
+  pthread_setspecific(threadpool_tid, (void *)(intptr_t)(tid + 1));
 
   /* Loop until we can't get a chunk. */
   while (1) {
@@ -231,11 +241,12 @@ void threadpool_init(struct threadpool *tp, int num_threads) {
   tp->num_threads = num_threads;
 
   /* Create thread local data areas. Only do this once for all threads. */
-  pthread_key_create(&threadpool_tid, NULL);
+  if (pthread_once(&threadpool_tid_once, threadpool_tid_key_create) != 0)
+    error("Failed to initialize threadpool_tid key.");
 
-  /* Store the main thread ID as thread specific data. */
-  static int localtid = 0;
-  pthread_setspecific(threadpool_tid, &localtid);
+  /* Store the main thread ID directly in thread specific data (offset by +1
+   * so NULL represents an unset key). */
+  pthread_setspecific(threadpool_tid, (void *)(intptr_t)(0 + 1));
 
 #ifdef SWIFT_DEBUG_THREADPOOL
   if ((tp->logs = (struct mapper_log *)malloc(sizeof(struct mapper_log) *
@@ -427,8 +438,9 @@ void threadpool_clean(struct threadpool *tp) {
  * @brief return the threadpool id of the current thread.
  */
 int threadpool_gettid(void) {
-  int *tid = (int *)pthread_getspecific(threadpool_tid);
-  return *tid;
+  void *val = pthread_getspecific(threadpool_tid);
+  if (val == NULL) return 0;
+  return (int)((intptr_t)val - 1);
 }
 
 #ifdef HAVE_SETAFFINITY
