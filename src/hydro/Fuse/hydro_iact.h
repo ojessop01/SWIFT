@@ -1019,7 +1019,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
           : 0.5f * (pi->alpha_diff + pj->alpha_diff);
   pi->u_dt += -mj * alpha_diff * delta_u *
               (const_diffusion_alpha * v_sig_u + v_sig_P) * norm_sum_G /
-              (rhoi + rhoj);
+              ((rhoi + rhoj) * fac_mu);
 
   /* Get the time derivative for h. */
   pi->force.h_dt -= mj * dvdr * r_inv / rhoj * wi_dx * hi_inv * hid_inv;
@@ -1641,12 +1641,13 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
       P_sum > 0.f
           ? (pressurei * pi->alpha_diff + pressurej * pj->alpha_diff) / P_sum
           : 0.5f * (pi->alpha_diff + pj->alpha_diff);
-  pi->u_dt += -mj * alpha_diff * delta_u *
-              (const_diffusion_alpha * v_sig_u + v_sig_P) * norm_sum_G /
-              (rhoi + rhoj);
-  pj->u_dt += mi * alpha_diff * delta_u *
-              (const_diffusion_alpha * v_sig_u + v_sig_P) * norm_sum_G /
-              (rhoi + rhoj);
+  /* Divide thermal diffusion rate by fac_mu for gamma != 5/3 cosmology
+   * scaling. */
+  const float diff_du_term = alpha_diff * delta_u *
+                             (const_diffusion_alpha * v_sig_u + v_sig_P) *
+                             norm_sum_G / ((rhoi + rhoj) * fac_mu);
+  pi->u_dt -= mj * diff_du_term;
+  pj->u_dt += mi * diff_du_term;
 
   /* Get the time derivative for h. */
   pi->force.h_dt -= mj * dvdr * r_inv / rhoj * wi_dx * hi_inv * hid_inv;

@@ -85,15 +85,27 @@ __attribute__((always_inline)) INLINE static void hydro_slope_limit_quantity(
   float gradtrue = sqrtf(gradient[0] * gradient[0] + gradient[1] * gradient[1] +
                          gradient[2] * gradient[2]);
   if (gradtrue != 0.0f) {
-    gradtrue *= maxr;
-    const float gradmax = valmax - value;
-    const float gradmin = value - valmin;
-    const float gradtrue_inv = 1.0f / gradtrue;
-    const float alpha =
-        min3(1.0f, gradmax * gradtrue_inv, gradmin * gradtrue_inv);
-    gradient[0] *= alpha;
-    gradient[1] *= alpha;
-    gradient[2] *= alpha;
+    /* Flatten gradient for isolated particles (maxr <= 0) or at local extrema
+     * (gradmax <= 0 or gradmin <= 0); never allow negative alpha. */
+    if (maxr <= 0.0f) {
+      gradient[0] = 0.0f;
+      gradient[1] = 0.0f;
+      gradient[2] = 0.0f;
+    } else {
+      gradtrue *= maxr;
+      const float gradmax = valmax - value;
+      const float gradmin = value - valmin;
+      float alpha = 0.0f;
+      if (gradmax > 0.0f && gradmin > 0.0f && gradtrue > 0.0f) {
+        const float gradtrue_inv = 1.0f / gradtrue;
+        alpha = min3(1.0f, gradmax * gradtrue_inv, gradmin * gradtrue_inv);
+      } else if (gradmax >= 0.0f && gradmin >= 0.0f && gradtrue == 0.0f) {
+        alpha = 1.0f;
+      }
+      gradient[0] *= alpha;
+      gradient[1] *= alpha;
+      gradient[2] *= alpha;
+    }
   }
 }
 
