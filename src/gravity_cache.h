@@ -326,7 +326,8 @@ INLINE static void gravity_cache_populate_foreign(
   if (cell->nodeID == engine_rank) error("Populating from a local cell!");
 #endif
 
-  /* Do we need to grow the cache? */
+  /* Grow the cache if the foreign leaf exceeds current capacity (mirrors
+   * gravity_cache_populate_local and avoids OOB writes in release builds). */
   if (c->count < gcount_padded) gravity_cache_init(c, gcount_padded + VEC_SIZE);
 
   /* Make the compiler understand we are in happy vectorization land */

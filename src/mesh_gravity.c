@@ -583,6 +583,8 @@ void mesh_apply_Green_function_mapper(void *map_data, const int num,
         const double total_cor = green_cor * CIC_cor4;
 
         /* Apply to the mesh */
+        /* Compute linear Fourier index in size_t to avoid 32-bit int overflow
+         * on large distributed PM meshes. */
         const size_t index =
             (size_t)N * (size_t)(N_half + 1) * (size_t)(i - slice_offset) +
             (size_t)(N_half + 1) * (size_t)j + (size_t)k;
@@ -1106,6 +1108,7 @@ void pm_mesh_free(struct pm_mesh *mesh) {
 
   if (!mesh->distributed_mesh && mesh->potential_global) {
     memuse_log_allocation("fftw_mesh.potential", mesh->potential_global, 0, 0);
+    /* Free with fftw_free() to match fftw_malloc(). */
     fftw_free(mesh->potential_global);
     mesh->potential_global = NULL;
   }

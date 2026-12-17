@@ -83,7 +83,8 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2L_accept(
     const struct gravity_tensors *restrict B, const float r2,
     const int use_rebuild_sizes, const int periodic) {
 
-  /* Order of the expansion */
+  /* Cap expansion order at SELF_GRAVITY_MULTIPOLE_ORDER so power[0..p] never
+   * reads out of bounds at orders 0 and 1. */
 #if SELF_GRAVITY_MULTIPOLE_ORDER < 2
   const int p = SELF_GRAVITY_MULTIPOLE_ORDER;
 #else
@@ -311,7 +312,8 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2P_accept(
     const struct gravity_props *props, const struct gpart *pa,
     const struct gravity_tensors *B, const float r2, const int periodic) {
 
-  /* Order of the expansion */
+  /* Cap expansion order at SELF_GRAVITY_MULTIPOLE_ORDER so power[0..p] never
+   * reads out of bounds at orders 0 and 1. */
 #if SELF_GRAVITY_MULTIPOLE_ORDER < 2
   const int p = SELF_GRAVITY_MULTIPOLE_ORDER;
 #else

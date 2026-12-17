@@ -390,6 +390,7 @@ potential_derivatives_compute_M2L(const float r_x, const float r_y,
   /* Get the 0th order term */
   pot->D_000 = Dt_1;
 
+/* 1st-order M2L derivatives are required whenever order >= 1 (not > 1). */
 #if SELF_GRAVITY_MULTIPOLE_ORDER > 0
   /* 1st order derivatives */
   pot->D_100 = rx_r * Dt_2;

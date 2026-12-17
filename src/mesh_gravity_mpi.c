@@ -80,6 +80,8 @@ void accumulate_cell_to_local_patch(const int N, const double fac,
 
     const struct gpart *gp = &(cell->grav.parts[ipart]);
 
+    /* Match pm_mesh_patch_init(), which excludes inhibited particles from the
+     * patch bounding box, to avoid phantom mass and OOB patch writes. */
     if (gp->time_bin == time_bin_inhibited) continue;
 
     /* Box wrap the particle's position to the copy nearest the cell centre */
