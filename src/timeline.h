@@ -77,6 +77,9 @@ get_integer_timestep(const timebin_t bin) {
 __attribute__((const)) static INLINE timebin_t
 get_time_bin(const integertime_t time_step) {
 
+  /* Guard before intrinsics_clzll(0), which is undefined behaviour. */
+  if (time_step <= 0) return 0;
+
   /* ((int) log_2(time_step)) - 1 */
   return (timebin_t)((8 * sizeof(integertime_t) - 2) -
                      intrinsics_clzll((unsigned long long)time_step));

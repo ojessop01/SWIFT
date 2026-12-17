@@ -532,9 +532,26 @@ struct cell {
 
 } SWIFT_STRUCT_ALIGN;
 
+/**
+ * @brief Convert a 3D cell coordinate into a flat top-level cell ID,
+ * clamping each coordinate to [0, cdim[d] - 1].
+ *
+ * Clamping protects against IEEE-754 rounding of pos * iwidth to cdim[d]
+ * for particles very close to the upper box boundary.
+ */
+__attribute__((always_inline)) INLINE static int cell_getid_clamped(
+    const int cdim0, const int cdim1, const int cdim2, const int i, const int j,
+    const int k) {
+  const int ic = i < 0 ? 0 : (i >= cdim0 ? cdim0 - 1 : i);
+  const int jc = j < 0 ? 0 : (j >= cdim1 ? cdim1 - 1 : j);
+  const int kc = k < 0 ? 0 : (k >= cdim2 ? cdim2 - 1 : k);
+  return kc + cdim2 * (jc + cdim1 * ic);
+}
+
 /* Convert cell location to ID. */
-#define cell_getid(cdim, i, j, k) \
-  ((int)(k) + (cdim)[2] * ((int)(j) + (cdim)[1] * (int)(i)))
+#define cell_getid(cdim, i, j, k)                                              \
+  cell_getid_clamped((int)(cdim)[0], (int)(cdim)[1], (int)(cdim)[2], (int)(i), \
+                     (int)(j), (int)(k))
 
 /* Function prototypes. */
 void cell_split(struct cell *c, ptrdiff_t parts_offset, ptrdiff_t sparts_offset,
@@ -1851,8 +1868,9 @@ __attribute__((always_inline)) INLINE static struct task *cell_get_recv(
  * @param dim spatial extent.
  * @param iwidth inverse of top cell width
  */
-__attribute__((always_inline)) INLINE void cell_assign_top_level_cell_index(
-    struct cell *c, int cdim[3], double dim[3], double iwidth[3]) {
+__attribute__((always_inline)) INLINE static void
+cell_assign_top_level_cell_index(struct cell *c, int cdim[3], double dim[3],
+                                 double iwidth[3]) {
 
 #if defined(SWIFT_DEBUG_CHECKS) || defined(SWIFT_CELL_GRAPH)
   if (c->depth != 0) {

@@ -78,7 +78,8 @@ void space_first_init_parts_mapper(void *restrict map_data, int count,
     if (with_gravity) {
       const struct gpart *gp = p[k].gpart;
       const float softening = gravity_get_softening(gp, grav_props);
-      p->h = max(p->h, softening * hydro_h_min_ratio);
+      /* Clamp particle k's own smoothing length (not p[0].h). */
+      p[k].h = max(p[k].h, softening * hydro_h_min_ratio);
     }
   }
 

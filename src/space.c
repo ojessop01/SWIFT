@@ -1592,7 +1592,11 @@ void space_replicate(struct space *s, int replicate, int verbose) {
   const size_t nr_bparts = s->nr_bparts;
   const size_t nr_sinks = s->nr_sinks;
   const size_t nr_nuparts = s->nr_nuparts;
-  const size_t nr_dm = nr_gparts - nr_parts - nr_sparts - nr_bparts;
+  /* Exclude sinks (which also have gparts) so nr_dm is exact and replicated
+   * gparts[] does not overflow. */
+  const size_t nr_dm =
+      nr_gparts > 0 ? nr_gparts - nr_parts - nr_sinks - nr_sparts - nr_bparts
+                    : 0;
 
   s->size_parts = s->nr_parts = nr_parts * factor;
   s->size_gparts = s->nr_gparts = nr_gparts * factor;
@@ -1803,6 +1807,16 @@ void space_remap_ids(struct space *s, int nr_nodes, int verbose) {
              MPI_LONG_LONG_INT, MPI_SUM, MPI_COMM_WORLD);
   MPI_Exscan(&local_nr_nuparts, &offset_nuparts, 1, MPI_LONG_LONG_INT, MPI_SUM,
              MPI_COMM_WORLD);
+  /* MPI_Exscan leaves receive buffers undefined on rank 0. */
+  if (engine_rank == 0) {
+    offset_parts = 0;
+    offset_sinks = 0;
+    offset_sparts = 0;
+    offset_bparts = 0;
+    offset_dm = 0;
+    offset_dm_background = 0;
+    offset_nuparts = 0;
+  }
 #endif
 
   /* Total number of particles of each kind */
@@ -2144,11 +2158,17 @@ void space_check_cosmology(struct space *s, const struct cosmology *cosmo,
   double total_mass_cdm;
   double total_mass_b;
   double total_mass_nu;
+  int global_has_background_particles = 0;
   MPI_Reduce(&mass_cdm, &total_mass_cdm, 1, MPI_DOUBLE, MPI_SUM, 0,
              MPI_COMM_WORLD);
   MPI_Reduce(&mass_b, &total_mass_b, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
   MPI_Reduce(&mass_nu, &total_mass_nu, 1, MPI_DOUBLE, MPI_SUM, 0,
              MPI_COMM_WORLD);
+  /* Reduce background-particle flag across all ranks so rank 0 does not
+   * falsely fail the cosmological mass check when rank 0 holds none. */
+  MPI_Reduce(&has_background_particles, &global_has_background_particles, 1,
+             MPI_INT, MPI_LOR, 0, MPI_COMM_WORLD);
+  has_background_particles = global_has_background_particles;
 #else
   double total_mass_cdm = mass_cdm;
   double total_mass_b = mass_b;

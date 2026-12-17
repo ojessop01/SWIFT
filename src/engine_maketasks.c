@@ -2136,45 +2136,56 @@ static void engine_gravity_get_P2P_search_delta(struct engine *e) {
   const int cdim[3] = {s->cdim[0], s->cdim[1], s->cdim[2]};
 
   /* Compute the maximal distance where a direct interaction may be needed. */
+  const double cell_diag =
+      sqrt(s->width[0] * s->width[0] + s->width[1] * s->width[1] +
+           s->width[2] * s->width[2]);
   float distance = gravity_M2L_min_accept_distance(
-      e->gravity_properties, sqrtf(3) * s->width[0], s->max_softening,
-      s->min_a_grav, s->max_mpole_power, s->periodic);
+      e->gravity_properties, cell_diag, s->max_softening, s->min_a_grav,
+      s->max_mpole_power, s->periodic);
 
   /* Beyond the mesh cut-off the truncated forces are zero. */
   if (s->periodic) {
     distance = min(distance, (float)e->mesh->r_cut_max);
   }
 
-  /* Convert the distance to a number of cells. We add 1 to ensure that we
-   * always search at least one cell beyond the cut-off, and use a minimum of 2
-   * to ensure that we always search at least one cell in each direction. */
-  const int delta = max((int)(sqrt(3) * distance / s->width[0]) + 1, 2);
-  int delta_m = delta;
-  int delta_p = delta;
+  /* Convert the distance to a number of cells along each axis. We add 1 to
+   * ensure that we always search at least one cell beyond the cut-off, and use
+   * a minimum of 2 to ensure that we always search at least one cell in each
+   * direction. */
+  for (int d = 0; d < 3; d++) {
+    const double delta_d = sqrt(3.) * distance / s->width[d] + 1.;
+    const int delta = (delta_d > cdim[d]) ? cdim[d] : max((int)delta_d, 2);
+    int delta_m = delta;
+    int delta_p = delta;
 
-  /* Clamp periodic searches so that each cell is visited exactly once. */
-  if (s->periodic) {
-    if (delta >= cdim[0] / 2) {
-      if (cdim[0] % 2 == 0) {
-        delta_m = cdim[0] / 2;
-        delta_p = cdim[0] / 2 - 1;
-      } else {
-        delta_m = cdim[0] / 2;
-        delta_p = cdim[0] / 2;
+    /* Clamp periodic searches so that each cell is visited exactly once. */
+    if (s->periodic) {
+      if (delta >= cdim[d] / 2) {
+        if (cdim[d] % 2 == 0) {
+          delta_m = cdim[d] / 2;
+          delta_p = cdim[d] / 2 - 1;
+        } else {
+          delta_m = cdim[d] / 2;
+          delta_p = cdim[d] / 2;
+        }
       }
+    } else if (delta > cdim[d]) {
+      delta_m = cdim[d];
+      delta_p = cdim[d];
     }
-  } else if (delta > cdim[0]) {
-    delta_m = cdim[0];
-    delta_p = cdim[0];
+
+    /* Store the search range in the space structure for later use. */
+    s->grav_P2P_search_delta_m[d] = delta_m;
+    s->grav_P2P_search_delta_p[d] = delta_p;
   }
 
-  /* Store the search range in the space structure for later use. */
-  s->grav_P2P_search_delta_m = delta_m;
-  s->grav_P2P_search_delta_p = delta_p;
-
   if (e->verbose) {
-    message("P2P search range: distance=%.2e delta_m=%d delta_p=%d", distance,
-            delta_m, delta_p);
+    message(
+        "P2P search range: distance=%.2e delta_m=[%d, %d, %d] "
+        "delta_p=[%d, %d, %d]",
+        distance, s->grav_P2P_search_delta_m[0], s->grav_P2P_search_delta_m[1],
+        s->grav_P2P_search_delta_m[2], s->grav_P2P_search_delta_p[0],
+        s->grav_P2P_search_delta_p[1], s->grav_P2P_search_delta_p[2]);
   }
 }
 
@@ -2197,13 +2208,20 @@ void engine_make_self_gravity_tasks_mapper(void *map_data, int num_elements,
   const int cdim[3] = {s->cdim[0], s->cdim[1], s->cdim[2]};
   struct cell *cells = s->cells_top;
 
-  const int delta_m = s->grav_P2P_search_delta_m;
-  const int delta_p = s->grav_P2P_search_delta_p;
+  const int delta_m[3] = {s->grav_P2P_search_delta_m[0],
+                          s->grav_P2P_search_delta_m[1],
+                          s->grav_P2P_search_delta_m[2]};
+  const int delta_p[3] = {s->grav_P2P_search_delta_p[0],
+                          s->grav_P2P_search_delta_p[1],
+                          s->grav_P2P_search_delta_p[2]};
 
 #ifdef SWIFT_DEBUG_CHECKS
   /* Ensure the deltas are non-zero */
-  if (delta_m <= 0 || delta_p <= 0) {
-    error("Invalid P2P search range: delta_m=%d delta_p=%d", delta_m, delta_p);
+  for (int d = 0; d < 3; d++) {
+    if (delta_m[d] <= 0 || delta_p[d] <= 0) {
+      error("Invalid P2P search range along axis %d: delta_m=%d delta_p=%d", d,
+            delta_m[d], delta_p[d]);
+    }
   }
 #endif
 
@@ -2231,17 +2249,17 @@ void engine_make_self_gravity_tasks_mapper(void *map_data, int num_elements,
     }
 
     /* Loop over every other cell within (Manhattan) range delta */
-    for (int ii = i - delta_m; ii <= i + delta_p; ii++) {
+    for (int ii = i - delta_m[0]; ii <= i + delta_p[0]; ii++) {
 
       /* Escape if non-periodic and beyond range */
       if (!periodic && (ii < 0 || ii >= cdim[0])) continue;
 
-      for (int jj = j - delta_m; jj <= j + delta_p; jj++) {
+      for (int jj = j - delta_m[1]; jj <= j + delta_p[1]; jj++) {
 
         /* Escape if non-periodic and beyond range */
         if (!periodic && (jj < 0 || jj >= cdim[1])) continue;
 
-        for (int kk = k - delta_m; kk <= k + delta_p; kk++) {
+        for (int kk = k - delta_m[2]; kk <= k + delta_p[2]; kk++) {
 
           /* Escape if non-periodic and beyond range */
           if (!periodic && (kk < 0 || kk >= cdim[2])) continue;
