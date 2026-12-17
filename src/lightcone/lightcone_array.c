@@ -56,11 +56,11 @@ void lightcone_array_init(struct lightcone_array_props *props,
 
   /* Determine number of lightcones */
   props->nr_lightcones = 0;
-  for (int lightcone_nr = 0; lightcone_nr <= MAX_LIGHTCONES;
+  for (int lightcone_nr = 0; lightcone_nr < MAX_LIGHTCONES;
        lightcone_nr += 1) {
     char name[PARSER_MAX_LINE_SIZE];
     check_snprintf(name, PARSER_MAX_LINE_SIZE, "Lightcone%d:enabled",
-                   props->nr_lightcones);
+                   lightcone_nr);
     if (parser_get_opt_param_int(params, name, 0)) {
       props->nr_lightcones += 1;
     }
@@ -70,22 +70,27 @@ void lightcone_array_init(struct lightcone_array_props *props,
     message("found %d lightcones to generate", props->nr_lightcones);
 
   /* Allocate array of lightcones */
-  props->lightcone = (struct lightcone_props *)malloc(
-      sizeof(struct lightcone_props) * props->nr_lightcones);
-  if (!props->lightcone) error("Failed to allocate lightcone array");
+  if (props->nr_lightcones > 0) {
+    props->lightcone = (struct lightcone_props *)malloc(
+        sizeof(struct lightcone_props) * props->nr_lightcones);
+    if (!props->lightcone) error("Failed to allocate lightcone array");
+  } else {
+    props->lightcone = NULL;
+  }
 
   /* Initialise lightcones */
   props->nr_lightcones = 0;
-  for (int lightcone_nr = 0; lightcone_nr <= MAX_LIGHTCONES;
+  /* Query Lightcone0 .. Lightcone{MAX_LIGHTCONES-1} by loop index (not
+   * nr_lightcones) and pack enabled configs into props->lightcone[0..nr-1]. */
+  for (int lightcone_nr = 0; lightcone_nr < MAX_LIGHTCONES;
        lightcone_nr += 1) {
     char name[PARSER_MAX_LINE_SIZE];
     check_snprintf(name, PARSER_MAX_LINE_SIZE, "Lightcone%d:enabled",
-                   props->nr_lightcones);
+                   lightcone_nr);
     if (parser_get_opt_param_int(params, name, 0)) {
-      check_snprintf(name, PARSER_MAX_LINE_SIZE, "Lightcone%d",
-                     props->nr_lightcones);
-      lightcone_init(props->lightcone + lightcone_nr, lightcone_nr, s, cosmo,
-                     params, internal_units, physical_constants, verbose);
+      lightcone_init(props->lightcone + props->nr_lightcones, lightcone_nr, s,
+                     cosmo, params, internal_units, physical_constants,
+                     verbose);
       props->nr_lightcones += 1;
     }
   }

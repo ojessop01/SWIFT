@@ -29,6 +29,7 @@
 #endif
 
 /* Standard headers */
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -370,6 +371,18 @@ void shotnoise_mapper(void *map_data, int num, void *extra) {
   }
 }
 
+/**
+ * @brief Return 1D index of a padded NxNx(N+2) periodic grid using size_t.
+ */
+__attribute__((always_inline, const)) INLINE static size_t
+powgrid_index_periodic(const int i, const int j, const int k, const int N) {
+  const size_t N_sz = (size_t)N;
+  const size_t i_wrap = (size_t)((i + N) % N);
+  const size_t j_wrap = (size_t)((j + N) % N);
+  const size_t k_wrap = (size_t)((k + N) % N);
+  return (i_wrap * N_sz + j_wrap) * (N_sz + 2) + k_wrap;
+}
+
 __attribute__((always_inline)) INLINE static void TSC_set(
     double *mesh, const int N, const int i, const int j, const int k,
     const double dx, const double dy, const double dz, const double value) {
@@ -387,87 +400,60 @@ __attribute__((always_inline)) INLINE static void TSC_set(
   const double rz = 0.5 * (0.5 + dz) * (0.5 + dz); /* right side, dist 1 - dz */
 
   /* TSC interpolation */
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j - 1, k - 1, N, 2)],
-      value * lx * ly * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j - 1, k + 0, N, 2)],
-      value * lx * ly * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j - 1, k + 1, N, 2)],
-      value * lx * ly * rz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j + 0, k - 1, N, 2)],
-      value * lx * my * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j + 0, k + 0, N, 2)],
-      value * lx * my * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j + 0, k + 1, N, 2)],
-      value * lx * my * rz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j + 1, k - 1, N, 2)],
-      value * lx * ry * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j + 1, k + 0, N, 2)],
-      value * lx * ry * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i - 1, j + 1, k + 1, N, 2)],
-      value * lx * ry * rz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j - 1, k - 1, N, 2)],
-      value * mx * ly * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j - 1, k + 0, N, 2)],
-      value * mx * ly * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j - 1, k + 1, N, 2)],
-      value * mx * ly * rz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 0, k - 1, N, 2)],
-      value * mx * my * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 0, k + 0, N, 2)],
-      value * mx * my * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 0, k + 1, N, 2)],
-      value * mx * my * rz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 1, k - 1, N, 2)],
-      value * mx * ry * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 1, k + 0, N, 2)],
-      value * mx * ry * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 1, k + 1, N, 2)],
-      value * mx * ry * rz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j - 1, k - 1, N, 2)],
-      value * rx * ly * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j - 1, k + 0, N, 2)],
-      value * rx * ly * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j - 1, k + 1, N, 2)],
-      value * rx * ly * rz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 0, k - 1, N, 2)],
-      value * rx * my * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 0, k + 0, N, 2)],
-      value * rx * my * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 0, k + 1, N, 2)],
-      value * rx * my * rz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 1, k - 1, N, 2)],
-      value * rx * ry * lz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 1, k + 0, N, 2)],
-      value * rx * ry * mz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 1, k + 1, N, 2)],
-      value * rx * ry * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j - 1, k - 1, N)],
+               value * lx * ly * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j - 1, k + 0, N)],
+               value * lx * ly * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j - 1, k + 1, N)],
+               value * lx * ly * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j + 0, k - 1, N)],
+               value * lx * my * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j + 0, k + 0, N)],
+               value * lx * my * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j + 0, k + 1, N)],
+               value * lx * my * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j + 1, k - 1, N)],
+               value * lx * ry * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j + 1, k + 0, N)],
+               value * lx * ry * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i - 1, j + 1, k + 1, N)],
+               value * lx * ry * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j - 1, k - 1, N)],
+               value * mx * ly * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j - 1, k + 0, N)],
+               value * mx * ly * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j - 1, k + 1, N)],
+               value * mx * ly * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 0, k - 1, N)],
+               value * mx * my * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 0, k + 0, N)],
+               value * mx * my * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 0, k + 1, N)],
+               value * mx * my * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 1, k - 1, N)],
+               value * mx * ry * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 1, k + 0, N)],
+               value * mx * ry * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 1, k + 1, N)],
+               value * mx * ry * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j - 1, k - 1, N)],
+               value * rx * ly * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j - 1, k + 0, N)],
+               value * rx * ly * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j - 1, k + 1, N)],
+               value * rx * ly * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 0, k - 1, N)],
+               value * rx * my * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 0, k + 0, N)],
+               value * rx * my * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 0, k + 1, N)],
+               value * rx * my * rz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 1, k - 1, N)],
+               value * rx * ry * lz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 1, k + 0, N)],
+               value * rx * ry * mz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 1, k + 1, N)],
+               value * rx * ry * rz);
 }
 
 INLINE static void gpart_to_grid_TSC(const struct gpart *gp, double *rho,
@@ -504,30 +490,22 @@ __attribute__((always_inline)) INLINE static void CIC_set(
     const double dy, const double dz, const double value) {
 
   /* Classic CIC interpolation */
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 0, k + 0, N, 2)],
-      value * tx * ty * tz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 0, k + 1, N, 2)],
-      value * tx * ty * dz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 1, k + 0, N, 2)],
-      value * tx * dy * tz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 0, j + 1, k + 1, N, 2)],
-      value * tx * dy * dz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 0, k + 0, N, 2)],
-      value * dx * ty * tz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 0, k + 1, N, 2)],
-      value * dx * ty * dz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 1, k + 0, N, 2)],
-      value * dx * dy * tz);
-  atomic_add_d(
-      &mesh[row_major_id_periodic_with_padding(i + 1, j + 1, k + 1, N, 2)],
-      value * dx * dy * dz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 0, k + 0, N)],
+               value * tx * ty * tz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 0, k + 1, N)],
+               value * tx * ty * dz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 1, k + 0, N)],
+               value * tx * dy * tz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 0, j + 1, k + 1, N)],
+               value * tx * dy * dz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 0, k + 0, N)],
+               value * dx * ty * tz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 0, k + 1, N)],
+               value * dx * ty * dz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 1, k + 0, N)],
+               value * dx * dy * tz);
+  atomic_add_d(&mesh[powgrid_index_periodic(i + 1, j + 1, k + 1, N)],
+               value * dx * dy * dz);
 }
 
 INLINE static void gpart_to_grid_CIC(const struct gpart *gp, double *rho,
@@ -573,7 +551,7 @@ INLINE static void gpart_to_grid_NGP(const struct gpart *gp, double *rho,
   const int xi = (int)(pos_x + 0.5) % N;
   const int yi = (int)(pos_y + 0.5) % N;
   const int zi = (int)(pos_z + 0.5) % N;
-  atomic_add_d(&rho[(xi * N + yi) * (N + 2) + zi], value);
+  atomic_add_d(&rho[powgrid_index_periodic(xi, yi, zi, N)], value);
 }
 
 /**
@@ -716,11 +694,13 @@ void mass_to_contrast_mapper(void *map_data, int num, void *extra) {
   const int xi_end = xi_start + num;
 
   /* Loop over the assigned cells, convert to density contrast */
+  const size_t Ngrid_sz = (size_t)Ngrid;
   for (int xi = xi_start; xi < xi_end; ++xi) {
     for (int yi = 0; yi < Ngrid; ++yi) {
       for (int zi = 0; zi < Ngrid; ++zi) {
-        const int index = (xi * Ngrid + yi) * (Ngrid + 2) +
-                          zi; /* Ngrid+2 because of padding */
+        const size_t index =
+            ((size_t)xi * Ngrid_sz + (size_t)yi) * (Ngrid_sz + 2) +
+            (size_t)zi; /* Ngrid+2 because of padding */
         grid[index] = grid[index] * invcellmean; /* -1.0; -1 only affects k=0 */
       }
     }
@@ -798,7 +778,9 @@ void pow_from_grid_mapper(void *map_data, const int num, void *extra) {
         const int mult = (zi == 0) ? 1 : 2;
         atomic_add(&modecounts[bin], mult);
 
-        const int index = (xi * Ngrid + yi) * (Nhalf + 1) + zi;
+        const size_t index =
+            ((size_t)xi * (size_t)Ngrid + (size_t)yi) * (size_t)(Nhalf + 1) +
+            (size_t)zi;
         atomic_add_d(&powersum[bin],
                      mult * W * W *
                          (powgridft[index][0] * powgridft2[index][0] +
@@ -900,8 +882,10 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
 
   /* Extract some useful constants */
   const int Ngrid = pow_data->Ngrid;
-  const int Ngrid2 = Ngrid * Ngrid;
-  const int Ngrid3 = Ngrid2 * Ngrid;
+  const size_t Ngrid_sz = (size_t)Ngrid;
+  const size_t Ngrid2 = Ngrid_sz * Ngrid_sz;
+  const size_t Ngrid3 = Ngrid2 * Ngrid_sz;
+  const size_t Ngrid_padded = Ngrid2 * (Ngrid_sz + 2);
   const int Nhalf = Ngrid / 2;
   const int Nfold = pow_data->Nfold;
   const int foldfac = pow_data->foldfac;
@@ -922,14 +906,18 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
     error("Cell infrastructure is not in place for power spectra.");
 
   /* Allocate the grids based on whether this is an auto- or cross-spectrum*/
-  pow_data->powgrid = fftw_alloc_real(Ngrid2 * (Ngrid + 2));
+  pow_data->powgrid = fftw_alloc_real(Ngrid_padded);
+  if (pow_data->powgrid == NULL)
+    error("Failed to allocate power spectrum grid.");
   memuse_log_allocation("fftw_grid.grid", pow_data->powgrid, 1,
-                        sizeof(double) * Ngrid2 * (Ngrid + 2));
+                        sizeof(double) * Ngrid_padded);
   pow_data->powgridft = (fftw_complex *)pow_data->powgrid;
   if (type1 != type2) {
-    pow_data->powgrid2 = fftw_alloc_real(Ngrid2 * (Ngrid + 2));
+    pow_data->powgrid2 = fftw_alloc_real(Ngrid_padded);
+    if (pow_data->powgrid2 == NULL)
+      error("Failed to allocate secondary power spectrum grid.");
     memuse_log_allocation("fftw_grid.grid2", pow_data->powgrid2, 1,
-                          sizeof(double) * Ngrid2 * (Ngrid + 2));
+                          sizeof(double) * Ngrid_padded);
     pow_data->powgridft2 = (fftw_complex *)pow_data->powgrid2;
   } else {
     pow_data->powgrid2 = pow_data->powgrid;
@@ -1022,6 +1010,12 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
       shot /= meanrho;
     else
       shot *= conv_EV;
+
+    /* Account for doubling the weights when splitting the neutrino ensemble */
+    if (type1 == pow_type_neutrino_0 || type1 == pow_type_neutrino_1)
+      shot *= 2.0;
+    if (type2 == pow_type_neutrino_0 || type2 == pow_type_neutrino_1)
+      shot *= 2.0;
   }
 
   /* Gather the shared information to be used by the threads
@@ -1030,7 +1024,8 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
   convdata.Ngrid = Ngrid;
 
   /* Create a lookup table for k (could also do this when initializing) */
-  int *kbin = (int *)malloc((Nhalf * Nhalf + 1) * sizeof(int));
+  int *kbin =
+      (int *)malloc(((size_t)Nhalf * (size_t)Nhalf + 1) * sizeof(int));
   for (int i = 0; i < Nhalf; ++i) {
     for (int j = 0; j <= i; ++j) kbin[i * i + j] = i;
     for (int j = i + 1; j <= 2 * i; ++j) kbin[i * i + j] = i + 1;
@@ -1067,10 +1062,12 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
   char outputfileBase[200] = "";
   char outputfileName[256] = "";
 
-  sprintf(outputfileBase, "power_%s", get_powtype_filename(type1));
+  snprintf(outputfileBase, sizeof(outputfileBase), "power_%s",
+           get_powtype_filename(type1));
   if (type1 != type2) {
-    const int length = strlen(outputfileBase);
-    sprintf(outputfileBase + length, "-%s", get_powtype_filename(type2));
+    const size_t length = strlen(outputfileBase);
+    snprintf(outputfileBase + length, sizeof(outputfileBase) - length, "-%s",
+             get_powtype_filename(type2));
   }
 
   /* Loop over foldings */
@@ -1090,9 +1087,9 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
     const double kfac = 2 * M_PI / dim[0];
 
     /* Empty the grid(s) */
-    bzero(pow_data->powgrid, Ngrid2 * (Ngrid + 2) * sizeof(double));
+    bzero(pow_data->powgrid, Ngrid_padded * sizeof(double));
     if (type1 != type2)
-      bzero(pow_data->powgrid2, Ngrid2 * (Ngrid + 2) * sizeof(double));
+      bzero(pow_data->powgrid2, Ngrid_padded * sizeof(double));
 
     /* Fill out the folded grid(s) */
     threadpool_map(tp, cell_to_powgrid_mapper, (void *)local_cells,
@@ -1103,23 +1100,30 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
                      nr_local_cells, sizeof(int), threadpool_auto_chunk_size,
                      (void *)&densdata2);
 #ifdef WITH_MPI
-    /* Merge everybody's share of the grid onto rank 0 */
-    if (e->nodeID == 0)
-      MPI_Reduce(MPI_IN_PLACE, pow_data->powgrid, Ngrid2 * (Ngrid + 2),
-                 MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
-    else
-      MPI_Reduce(pow_data->powgrid, NULL, Ngrid2 * (Ngrid + 2), MPI_DOUBLE,
-                 MPI_SUM, 0, MPI_COMM_WORLD);
+    /* Merge everybody's share of the grid onto rank 0 in chunks fitting in int
+     */
+    const size_t mpi_chunk = (size_t)INT_MAX;
+    for (size_t offset = 0; offset < Ngrid_padded; offset += mpi_chunk) {
+      const int count = (int)min(mpi_chunk, Ngrid_padded - offset);
+      if (e->nodeID == 0)
+        MPI_Reduce(MPI_IN_PLACE, pow_data->powgrid + offset, count, MPI_DOUBLE,
+                   MPI_SUM, 0, MPI_COMM_WORLD);
+      else
+        MPI_Reduce(pow_data->powgrid + offset, NULL, count, MPI_DOUBLE, MPI_SUM,
+                   0, MPI_COMM_WORLD);
+    }
 
     /* Same for the secondary grid */
     if (type1 != type2) {
-
-      if (e->nodeID == 0)
-        MPI_Reduce(MPI_IN_PLACE, pow_data->powgrid2, Ngrid2 * (Ngrid + 2),
-                   MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
-      else
-        MPI_Reduce(pow_data->powgrid2, NULL, Ngrid2 * (Ngrid + 2), MPI_DOUBLE,
-                   MPI_SUM, 0, MPI_COMM_WORLD);
+      for (size_t offset = 0; offset < Ngrid_padded; offset += mpi_chunk) {
+        const int count = (int)min(mpi_chunk, Ngrid_padded - offset);
+        if (e->nodeID == 0)
+          MPI_Reduce(MPI_IN_PLACE, pow_data->powgrid2 + offset, count,
+                     MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+        else
+          MPI_Reduce(pow_data->powgrid2 + offset, NULL, count, MPI_DOUBLE,
+                     MPI_SUM, 0, MPI_COMM_WORLD);
+      }
     }
 #endif
 
@@ -1171,19 +1175,22 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
       }
 
       /* Write this folding to the detail file */
-      const double volfac = (volume / Ngrid3) / Ngrid3;
-      sprintf(outputfileName, "%s/%s_%04d_%d.txt", "power_spectra/foldings",
-              outputfileBase, snapnum, i);
+      const double volfac = (volume / (double)Ngrid3) / (double)Ngrid3;
+      snprintf(outputfileName, sizeof(outputfileName), "%s/%s_%04d_%d.txt",
+               "power_spectra/foldings", outputfileBase, snapnum, i);
       FILE *outputfile = fopen(outputfileName, "w");
+      if (outputfile == NULL)
+        error("Could not open power spectrum file '%s' for writing.",
+              outputfileName);
 
       /* Determine units of power */
       char powunits[32] = "";
       if (type1 != pow_type_pressure && type2 != pow_type_pressure)
-        sprintf(powunits, "Mpc^3");
+        snprintf(powunits, sizeof(powunits), "Mpc^3");
       else if (type1 == pow_type_pressure && type2 == pow_type_pressure)
-        sprintf(powunits, "Mpc^3 (eV cm^(-3))^2");
+        snprintf(powunits, sizeof(powunits), "Mpc^3 (eV cm^(-3))^2");
       else
-        sprintf(powunits, "Mpc^3 eV cm^(-3)");
+        snprintf(powunits, sizeof(powunits), "Mpc^3 eV cm^(-3)");
 
       fprintf(outputfile,
               "# Folding %d, all lengths/volumes are comoving. k-bin centres "
@@ -1205,8 +1212,15 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
       if (i == 0) {
 
         for (int j = 0; j < kcutleft; ++j) {
-          kcomb[j] = (j + 1) * kfac;
-          pcomb[j] = powersum[j + 1] / modecounts[j + 1] * volfac;
+          const int bin = j + 1;
+          double k = bin * kfac;
+          /* Correct the k-space bin centre for mode weighting if requested */
+          if (pow_data->shift_centre_small_k_bins &&
+              bin - 1 < number_of_corrected_bins) {
+            k *= correction_shift_k_values[bin - 1];
+          }
+          kcomb[j] = k;
+          pcomb[j] = powersum[bin] / modecounts[bin] * volfac;
         }
 
         numstart += kcutleft;
@@ -1215,9 +1229,15 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
 
         const int off = kcutright + 1;
         for (int j = 0; j < (kcutleft - kcutright + 1); ++j) {
-          kcomb[j + numstart] = (j + off) * kfac;
-          pcomb[j + numstart] =
-              powersum[j + off] / modecounts[j + off] * volfac;
+          const int bin = j + off;
+          double k = bin * kfac;
+          /* Correct the k-space bin centre for mode weighting if requested */
+          if (pow_data->shift_centre_small_k_bins &&
+              bin - 1 < number_of_corrected_bins) {
+            k *= correction_shift_k_values[bin - 1];
+          }
+          kcomb[j + numstart] = k;
+          pcomb[j + numstart] = powersum[bin] / modecounts[bin] * volfac;
         }
         numstart += (kcutleft - kcutright + 1);
       }
@@ -1232,26 +1252,20 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
   if (e->nodeID == 0) {
 
     /* Output attempt at combined measurement */
-    sprintf(outputfileName, "%s/%s_%04d.txt", "power_spectra", outputfileBase,
-            snapnum);
+    snprintf(outputfileName, sizeof(outputfileName), "%s/%s_%04d.txt",
+             "power_spectra", outputfileBase, snapnum);
 
     FILE *outputfile = fopen(outputfileName, "w");
+    if (outputfile == NULL)
+      error("Could not open power spectrum file '%s' for writing.",
+            outputfileName);
 
     /* Header and units */
     power_init_output_file(outputfile, type1, type2, us, phys_const);
 
     for (int j = 0; j < numtot; ++j) {
-
-      float k = kcomb[j];
-
-      /* Shall we correct the position of the k-space bin
-       * to account for the different weights of the modes entering the bin? */
-      if (pow_data->shift_centre_small_k_bins && j < number_of_corrected_bins) {
-        k *= correction_shift_k_values[j];
-      }
-
       fprintf(outputfile, "%15.8f %15.8e %15.8e %15.8e\n", s->e->cosmology->z,
-              k, (pcomb[j] - shot), shot);
+              kcomb[j], (pcomb[j] - shot), shot);
     }
     fclose(outputfile);
   }
@@ -1302,6 +1316,12 @@ void power_spectrum_init(struct power_spectrum_data *p,
       params, "PowerSpectrum:window_order", power_data_default_window_order);
 
   if (p->Ngrid <= 0) error("Invalid power spectrum grid size. Needs to be >0");
+  if (p->Nfold < 1)
+    error("Invalid number of power spectrum folds (%d). Needs to be >= 1.",
+          p->Nfold);
+  if (p->foldfac < 1)
+    error("Invalid power spectrum fold factor (%d). Needs to be >= 1.",
+          p->foldfac);
 
   if (p->windoworder > 3 || p->windoworder < 1)
     error("Power spectrum calculation is not implemented for %dth order!",
@@ -1354,29 +1374,29 @@ void power_spectrum_init(struct power_spectrum_data *p,
   /* Parse which spectra are being requested */
   for (int i = 0; i < p->spectrumcount; ++i) {
 
-    char *pstr = strtok(requested_spectra[i], "-");
-    if (pstr == NULL)
+    char *pstr1 = strtok(requested_spectra[i], "-");
+    if (pstr1 == NULL)
       error("Requested power spectra are not in the format type1-type2!");
-    char type1[32];
-    strcpy(type1, pstr);
 
-    pstr = strtok(NULL, "-");
-    if (pstr == NULL)
+    char *pstr2 = strtok(NULL, "-");
+    if (pstr2 == NULL)
       error("Requested power spectra are not in the format type1-type2!");
-    char type2[32];
-    strcpy(type2, pstr);
 
-    p->types1[i] = power_spectrum_get_type(type1);
-    p->types2[i] = power_spectrum_get_type(type2);
+    p->types1[i] = power_spectrum_get_type(pstr1);
+    p->types2[i] = power_spectrum_get_type(pstr2);
   }
+  parser_free_param_string_array(p->spectrumcount, requested_spectra);
 
   /* Initialize the plan only once -- much faster for FFTs run often!
    * Does require us to allocate the grids, but we delete them right away.
    * Plan can only be used for the same FFTW call */
   const int Ngrid = p->Ngrid;
+  const size_t Ngrid_padded =
+      (size_t)Ngrid * (size_t)Ngrid * ((size_t)Ngrid + 2);
 
   /* Grid is padded to allow for in-place FFT */
-  p->powgrid = fftw_alloc_real(Ngrid * Ngrid * (Ngrid + 2));
+  p->powgrid = fftw_alloc_real(Ngrid_padded);
+  if (p->powgrid == NULL) error("Failed to allocate power spectrum grid.");
   /* Pointer to grid to interpret it as complex data */
   p->powgridft = (fftw_complex *)p->powgrid;
 
@@ -1390,7 +1410,9 @@ void power_spectrum_init(struct power_spectrum_data *p,
   /* Do the same for a second grid/plan to allow for cross power */
 
   /* Grid is padded to allow for in-place FFT */
-  p->powgrid2 = fftw_alloc_real(Ngrid * Ngrid * (Ngrid + 2));
+  p->powgrid2 = fftw_alloc_real(Ngrid_padded);
+  if (p->powgrid2 == NULL)
+    error("Failed to allocate secondary power spectrum grid.");
   /* Pointer to grid to interpret it as complex data */
   p->powgridft2 = (fftw_complex *)p->powgrid2;
 
@@ -1496,47 +1518,67 @@ void power_spectrum_struct_restore(struct power_spectrum_data *p,
         (enum power_type *)malloc(p->spectrumcount * sizeof(enum power_type));
     restart_read_blocks(p->types2, p->spectrumcount, sizeof(enum power_type),
                         stream, NULL, "power types 2");
-  }
 
 #ifdef HAVE_THREADED_FFTW
-  /* Initialise the thread-parallel FFTW version
-     (probably already done for the PM, but does not matter) */
-  if (p->Ngrid >= 64) {
-    fftw_init_threads();
-    fftw_plan_with_nthreads(p->nr_threads);
-  }  // if
+    /* Initialise the thread-parallel FFTW version
+       (probably already done for the PM, but does not matter) */
+    if (p->Ngrid >= 64) {
+      fftw_init_threads();
+      fftw_plan_with_nthreads(p->nr_threads);
+    }
 #else
-  message("Note that FFTW is not threaded!");
+    message("Note that FFTW is not threaded!");
 #endif
 
-  /* Initialize the plan only once -- much faster for FFTs run often!
-     Does require us to allocate the grids, but we delete them right away */
-  int Ngrid = p->Ngrid;
+    /* Initialize the plan only once -- much faster for FFTs run often!
+       Does require us to allocate the grids, but we delete them right away */
+    const int Ngrid = p->Ngrid;
+    const size_t Ngrid_padded =
+        (size_t)Ngrid * (size_t)Ngrid * ((size_t)Ngrid + 2);
 
-  /* Grid is padded to allow for in-place FFT */
-  p->powgrid = fftw_alloc_real(Ngrid * Ngrid * (Ngrid + 2));
-  /* Pointer to grid to interpret it as complex data */
-  p->powgridft = (fftw_complex *)p->powgrid;
+    /* Grid is padded to allow for in-place FFT */
+    p->powgrid = fftw_alloc_real(Ngrid_padded);
+    if (p->powgrid == NULL) error("Failed to allocate power spectrum grid.");
+    /* Pointer to grid to interpret it as complex data */
+    p->powgridft = (fftw_complex *)p->powgrid;
 
-  p->fftplanpow = fftw_plan_dft_r2c_3d(Ngrid, Ngrid, Ngrid, p->powgrid,
-                                       p->powgridft, FFTW_MEASURE);
+    p->fftplanpow = fftw_plan_dft_r2c_3d(Ngrid, Ngrid, Ngrid, p->powgrid,
+                                         p->powgridft, FFTW_MEASURE);
 
-  fftw_free(p->powgrid);
-  p->powgrid = NULL;
-  p->powgridft = NULL;
+    fftw_free(p->powgrid);
+    p->powgrid = NULL;
+    p->powgridft = NULL;
 
-  /* Do the same for a second grid/plan to allow for cross power */
+    /* Do the same for a second grid/plan to allow for cross power */
 
-  /* Grid is padded to allow for in-place FFT */
-  p->powgrid2 = fftw_alloc_real(Ngrid * Ngrid * (Ngrid + 2));
-  /* Pointer to grid to interpret it as complex data */
-  p->powgridft2 = (fftw_complex *)p->powgrid2;
+    /* Grid is padded to allow for in-place FFT */
+    p->powgrid2 = fftw_alloc_real(Ngrid_padded);
+    if (p->powgrid2 == NULL)
+      error("Failed to allocate secondary power spectrum grid.");
+    /* Pointer to grid to interpret it as complex data */
+    p->powgridft2 = (fftw_complex *)p->powgrid2;
 
-  p->fftplanpow2 = fftw_plan_dft_r2c_3d(Ngrid, Ngrid, Ngrid, p->powgrid2,
-                                        p->powgridft2, FFTW_MEASURE);
+    p->fftplanpow2 = fftw_plan_dft_r2c_3d(Ngrid, Ngrid, Ngrid, p->powgrid2,
+                                          p->powgridft2, FFTW_MEASURE);
 
-  fftw_free(p->powgrid2);
-  p->powgrid2 = NULL;
-  p->powgridft2 = NULL;
+    fftw_free(p->powgrid2);
+    p->powgrid2 = NULL;
+    p->powgridft2 = NULL;
+
+    /* Ensure output directories exist after restart */
+    if (engine_rank == 0) {
+      safe_checkdir("power_spectra", /*create=*/1);
+      safe_checkdir("power_spectra/foldings", /*create=*/1);
+    }
+  } else {
+    p->types1 = NULL;
+    p->types2 = NULL;
+    p->powgrid = NULL;
+    p->powgridft = NULL;
+    p->powgrid2 = NULL;
+    p->powgridft2 = NULL;
+    p->fftplanpow = NULL;
+    p->fftplanpow2 = NULL;
+  }
 #endif /* HAVE_FFTW */
 }

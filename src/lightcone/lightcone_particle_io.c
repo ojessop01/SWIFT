@@ -112,8 +112,9 @@ void lightcone_io_append_gas_output_fields(
                                  UNIT_CONV_MASS, 0.0, "on");
   lightcone_io_field_list_append(list, "ExpansionFactors", FLOAT, 1, OFFSET(a),
                                  UNIT_CONV_NO_UNITS, 0.0, "on");
+  /* Smoothing lengths scale as a^1 (comoving length), not a^0. */
   lightcone_io_field_list_append(list, "SmoothingLengths", FLOAT, 1, OFFSET(h),
-                                 UNIT_CONV_LENGTH, 0.0, "on");
+                                 UNIT_CONV_LENGTH, 1.0, "on");
   lightcone_io_field_list_append(list, "Densities", FLOAT, 1, OFFSET(rho),
                                  UNIT_CONV_DENSITY, -3.0, "FMantissa9");
   lightcone_io_field_list_append(list, "Temperatures", FLOAT, 1,
@@ -376,9 +377,12 @@ int lightcone_store_gas(const struct engine *e, struct lightcone_props *props,
   if (props->gas_filtering_enabled) {
     if (a_cross < props->max_a_for_gas_filtering) {
 
-      /* Check hydrogen number density of this particle */
+      /* Check physical hydrogen number density of this particle */
 #ifdef CHEMISTRY_EAGLE
-      const double density = p->rho;
+      /* Convert comoving density to physical (a_cross^-3) before comparing to
+       * the physical hydrogen number density threshold. */
+      const double density =
+          hydro_get_comoving_density(p) * pow(a_cross, -3.0);
       const double proton_mass = e->physical_constants->const_proton_mass;
       const double hydrogen_fraction =
           p->chemistry_data.metal_mass_fraction[chemistry_element_H];

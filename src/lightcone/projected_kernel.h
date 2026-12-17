@@ -48,12 +48,13 @@ struct projected_kernel_table {
 __attribute__((always_inline)) INLINE static double projected_kernel_eval(
     struct projected_kernel_table *tab, double u) {
 
-  /* Check u is in range */
+  /* Check u is in range (negated test also catches NaN) */
+  if (!(u >= 0.0)) error("Negative or NaN u in projected kernel!");
   if (u >= tab->u_max) return 0.0;
-  if (u < 0.0) error("Negative u in projected kernel!");
 
   /* Determine which interval we're in */
-  int i = u * tab->inv_du;
+  int i = (int)(u * tab->inv_du);
+  if (i >= tab->n - 1) return 0.0;
 
   /* Find where we are in the interval */
   double f = (u - i * tab->du) * tab->inv_du;

@@ -56,41 +56,31 @@ static INLINE int does_los_intersect(const struct cell *c,
   if (c->hydro.h_max <= 0.) error("Invalid h_max for does_los_intersect");
 #endif
 
-  /* Distance from LOS to left and bottom cell edge. */
-  const double cx_min = c->loc[los->xaxis];
-  const double cy_min = c->loc[los->yaxis];
-
-  /* Distance from LOS to right and top cell edge. */
-  const double cx_max = c->loc[los->xaxis] + c->width[los->xaxis];
-  const double cy_max = c->loc[los->yaxis] + c->width[los->yaxis];
-
-  /* Maximum smoothing length of a part in this top level cell. */
-  const double hsml = c->hydro.h_max * kernel_gamma;
+  /* Maximum smoothing length of a part in this top level cell (including drift
+   * since the last tree rebuild, plus a small floating-point safety margin). */
+  const double hsml =
+      (c->hydro.h_max * kernel_gamma + c->hydro.dx_max_part) * (1. + 1e-6);
   const double hsml2 = hsml * hsml;
 
-  double dx, dy;
+  /* Half-widths of this top level cell along the orthogonal axes. */
+  const double half_wx = 0.5 * c->width[los->xaxis];
+  const double half_wy = 0.5 * c->width[los->yaxis];
+
+  /* Signed distance from LOS to cell centre. */
+  double dx = (c->loc[los->xaxis] + half_wx) - los->Xpos;
+  double dy = (c->loc[los->yaxis] + half_wy) - los->Ypos;
 
   if (los->periodic) {
-    dx = min(fabs(nearest(cx_min - los->Xpos, los->dim[los->xaxis])),
-             fabs(nearest(cx_max - los->Xpos, los->dim[los->xaxis])));
-    dy = min(fabs(nearest(cy_min - los->Ypos, los->dim[los->yaxis])),
-             fabs(nearest(cy_max - los->Ypos, los->dim[los->yaxis])));
-  } else {
-    dx = fabs(cx_max - los->Xpos);
-    dy = fabs(cy_max - los->Ypos);
+    dx = nearest(dx, los->dim[los->xaxis]);
+    dy = nearest(dy, los->dim[los->yaxis]);
   }
 
-  /* Is sightline directly within this top level cell? */
-  if (dx < (1.01 * c->width[los->xaxis]) / 2. &&
-      dy < (1.01 * c->width[los->yaxis]) / 2.) {
-    return 1;
-    /* Could a part from this top level cell smooth into the sightline? */
-  } else if (dx * dx + dy * dy < hsml2) {
-    return 1;
-    /* Don't need to work with this top level cell. */
-  } else {
-    return 0;
-  }
+  /* Shortest distance from LOS to the cell bounding box along each axis. */
+  dx = max(0., fabs(dx) - half_wx);
+  dy = max(0., fabs(dy) - half_wy);
+
+  /* Could a part from this top level cell smooth into the sightline? */
+  return (dx * dx + dy * dy <= hsml2);
 }
 
 /**
@@ -181,7 +171,8 @@ void los_io_output_check(const struct engine *e) {
 
     /* Did the user cancel this field? */
     char field[PARSER_MAX_LINE_SIZE];
-    sprintf(field, "SelectOutputLOS:%.*s", FIELD_BUFFER_SIZE, list[i].name);
+    snprintf(field, sizeof(field), "SelectOutputLOS:%.*s", FIELD_BUFFER_SIZE,
+             list[i].name);
     parser_get_opt_param_int(params, field, 1);
   }
 }
@@ -402,7 +393,7 @@ void write_los_hdf5_dataset(const struct io_props props, const size_t N,
 
   /* Create dataset */
   char att_name[200];
-  sprintf(att_name, "/LOS_%04i/%s", j, props.name);
+  snprintf(att_name, sizeof(att_name), "/LOS_%04i/%s", j, props.name);
   const hid_t h_data = H5Dcreate(grp, att_name, io_hdf5_type(props.type),
                                  h_space, H5P_DEFAULT, h_prop, H5P_DEFAULT);
   if (h_data < 0) error("Error while creating dataspace '%s'.", props.name);
@@ -499,7 +490,8 @@ void write_los_hdf5_datasets(hid_t grp, const int j, const size_t N,
 
     /* Did the user cancel this field? */
     char field[PARSER_MAX_LINE_SIZE];
-    sprintf(field, "SelectOutputLOS:%.*s", FIELD_BUFFER_SIZE, list[i].name);
+    snprintf(field, sizeof(field), "SelectOutputLOS:%.*s", FIELD_BUFFER_SIZE,
+             list[i].name);
     const int should_write = parser_get_opt_param_int(params, field, 1);
 
     /* Write (if selected)
@@ -650,8 +642,8 @@ void los_first_loop_mapper(void *restrict map_data, int count,
   /* Loop over each part to find those in LOS. */
   for (int i = 0; i < count; i++) {
 
-    /* Don't consider inhibited parts. */
-    if (parts[i].time_bin == time_bin_inhibited) continue;
+    /* Don't consider inhibited or not-yet-created parts. */
+    if (parts[i].time_bin >= time_bin_inhibited) continue;
 
     /* Don't consider part if outwith allowed z-range. */
     if (parts[i].x[LOS_list->zaxis] <
@@ -791,11 +783,11 @@ void do_line_of_sight(struct engine *e) {
 
   /* Node 0 creates the HDF5 file. */
   hid_t h_file = -1, h_grp = -1, h_props = -1;
-  char fileName[256], groupName[200];
+  char fileName[PARSER_MAX_LINE_SIZE + 32], groupName[200];
 
   if (e->nodeID == 0) {
-    sprintf(fileName, "%s_%04i.hdf5", LOS_params->basename,
-            e->los_output_count);
+    snprintf(fileName, sizeof(fileName), "%s_%04i.hdf5", LOS_params->basename,
+             e->los_output_count);
     if (verbose) message("Creating LOS file: %s", fileName);
 
     /* Set the minimal API version to avoid issues with advanced features */
@@ -828,9 +820,14 @@ void do_line_of_sight(struct engine *e) {
   for (int j = 0; j < LOS_params->num_tot; j++) {
 
     /* Create empty top level cell list for this LOS */
-    int *los_cells_top = (int *)swift_malloc(
-        "tl_cells_los", nr_local_cells_with_particles * sizeof(int));
-    bzero(los_cells_top, nr_local_cells_with_particles * sizeof(int));
+    int *los_cells_top = NULL;
+    if (nr_local_cells_with_particles > 0) {
+      los_cells_top = (int *)swift_malloc(
+          "tl_cells_los", nr_local_cells_with_particles * sizeof(int));
+      if (los_cells_top == NULL)
+        error("Failed to allocate top level cell list for LOS.");
+      bzero(los_cells_top, nr_local_cells_with_particles * sizeof(int));
+    }
 
     /* Find all top level cells this LOS will intersect. */
     find_intersecting_top_level_cells(e, &LOS_list[j], los_cells_top, cells,
@@ -907,7 +904,7 @@ void do_line_of_sight(struct engine *e) {
       free(offsets);
       offsets = NULL;
 #endif
-      swift_free("tl_cells_los", los_cells_top);
+      if (los_cells_top != NULL) swift_free("tl_cells_los", los_cells_top);
       continue;
     }
 
@@ -933,7 +930,7 @@ void do_line_of_sight(struct engine *e) {
                sizeof(struct gpart) * LOS_list[j].particles_in_los_total)) ==
           NULL)
         error("Failed to allocate LOS gpart memory.");
-    } else {
+    } else if (LOS_list[j].particles_in_los_local > 0) {
       if ((LOS_parts = (struct part *)swift_malloc(
                "los_parts_array",
                sizeof(struct part) * LOS_list[j].particles_in_los_local)) ==
@@ -965,9 +962,8 @@ void do_line_of_sight(struct engine *e) {
 
       for (size_t i = 0; i < num_parts_in_cell; i++) {
 
-        /* Don't consider inhibited parts. */
-        if (cell_parts[i].time_bin == time_bin_inhibited) continue;
-        if (cell_parts[i].time_bin == time_bin_not_created) continue;
+        /* Don't consider inhibited or not-yet-created parts. */
+        if (cell_parts[i].time_bin >= time_bin_inhibited) continue;
 
         /* Don't consider part if outwith allowed z-range. */
         if (cell_parts[i].x[LOS_list[j].zaxis] <
@@ -1012,8 +1008,12 @@ void do_line_of_sight(struct engine *e) {
               /* Store part and xpart properties. */
               memcpy(&LOS_parts[count], &cell_parts[i], sizeof(struct part));
               memcpy(&LOS_xparts[count], &cell_xparts[i], sizeof(struct xpart));
-              memcpy(&LOS_gparts[count], cell_parts[i].gpart,
-                     sizeof(struct gpart));
+              if (cell_parts[i].gpart != NULL) {
+                memcpy(&LOS_gparts[count], cell_parts[i].gpart,
+                       sizeof(struct gpart));
+              } else {
+                bzero(&LOS_gparts[count], sizeof(struct gpart));
+              }
 
               count++;
             }
@@ -1049,21 +1049,21 @@ void do_line_of_sight(struct engine *e) {
     }
 #endif
 
-    /* Re-instate part->gpart pointer on teh receiving side */
+    /* Re-instate part->gpart pointer on the receiving side */
     if (e->nodeID == 0) {
-#ifdef WITH_MPI
       for (int i = 0; i < LOS_list[j].particles_in_los_total; ++i) {
-        LOS_parts[i].gpart = &LOS_gparts[i];
-        LOS_gparts[i].id_or_neg_offset = -i;
+        if (LOS_parts[i].gpart != NULL) {
+          LOS_parts[i].gpart = &LOS_gparts[i];
+          LOS_gparts[i].id_or_neg_offset = -i;
+        }
       }
-#endif
     }
 
     /* Rank 0 writes particles to file. */
     if (e->nodeID == 0) {
 
       /* Create HDF5 group for this LOS */
-      sprintf(groupName, "/LOS_%04i", j);
+      snprintf(groupName, sizeof(groupName), "/LOS_%04i", j);
       h_grp =
           H5Gcreate(h_file, groupName, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
       if (h_grp < 0) error("Error while creating LOS HDF5 group\n");
@@ -1079,7 +1079,8 @@ void do_line_of_sight(struct engine *e) {
 
 #ifdef SWIFT_DEBUG_CHECKS
       for (int i = 0; i < LOS_list[j].particles_in_los_total; ++i) {
-        if (LOS_parts[i].gpart != &LOS_gparts[i]) error("Incorrect pointers!");
+        if (LOS_parts[i].gpart != NULL && LOS_parts[i].gpart != &LOS_gparts[i])
+          error("Incorrect pointers!");
       }
 #endif
 
@@ -1096,12 +1097,14 @@ void do_line_of_sight(struct engine *e) {
     free(counts);
     free(offsets);
 #endif
-    swift_free("tl_cells_los", los_cells_top);
-    swift_free("los_parts_array", LOS_parts);
-    swift_free("los_xparts_array", LOS_xparts);
-    swift_free("los_gparts_array", LOS_gparts);
+    if (los_cells_top != NULL) swift_free("tl_cells_los", los_cells_top);
+    if (LOS_parts != NULL) swift_free("los_parts_array", LOS_parts);
+    if (LOS_xparts != NULL) swift_free("los_xparts_array", LOS_xparts);
+    if (LOS_gparts != NULL) swift_free("los_gparts_array", LOS_gparts);
 
   } /* End of loop over each LOS */
+
+  free(LOS_list);
 
   if (e->nodeID == 0) {
     /* Write header */
