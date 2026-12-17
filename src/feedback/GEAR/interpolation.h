@@ -110,20 +110,24 @@ __attribute__((always_inline)) static INLINE void interpolate_1d_init(
           error("Interpolation type not implemented");
       }
       continue;
-    } else if (x_j >= N_data) {
-      switch (boundary_condition) {
-        case boundary_condition_error:
-          error("Cannot extrapolate");
-          break;
-        case boundary_condition_zero:
-          interp->data[i] = 0;
-          break;
-        case boundary_condition_zero_const:
-        case boundary_condition_const:
-          interp->data[i] = interp->data[i - 1];
-          break;
-        default:
-          error("Interpolation type not implemented");
+    } else if (x_j >= N_data - 1) {
+      if (x_j == N_data - 1) {
+        interp->data[i] = data[N_data - 1];
+      } else {
+        switch (boundary_condition) {
+          case boundary_condition_error:
+            error("Cannot extrapolate");
+            break;
+          case boundary_condition_zero:
+            interp->data[i] = 0;
+            break;
+          case boundary_condition_zero_const:
+          case boundary_condition_const:
+            interp->data[i] = data[N_data - 1];
+            break;
+          default:
+            error("Interpolation type not implemented");
+        }
       }
       continue;
     }
@@ -304,18 +308,16 @@ __attribute__((always_inline)) static INLINE void interpolate_2d_init(
       const float log_y = log_ymin + j * interp->dy;
       const float y_k = (log_y - log_data_ymin) / log_step_size_y;
 
-      /* Data indexes */
-      const int idx = x_k;
-      const float fx = x_k - idx;
-      const int idy = y_k;
-      const float fy = y_k - idy;
-
       int current_cell = i * Ny + j;
       if (current_cell >= Nx * Ny) {
         error("Index %d out of boundaries for interp->data", current_cell);
       }
-      /* Extrapolate? */
-      if (idx < 0 || idx + 1 >= N_data_x || idy < 0 || idy + 1 >= N_data_y) {
+
+      /* Extrapolate? Test in floating point before casting to avoid negative
+       * values in (-1, 0) truncating to 0 and bypassing the lower-bound
+       * check. */
+      if (x_k < 0.f || x_k >= N_data_x - 1 || y_k < 0.f ||
+          y_k >= N_data_y - 1) {
         switch (boundary_condition) {
           case boundary_condition_error:
             error("Cannot extrapolate");
@@ -324,10 +326,14 @@ __attribute__((always_inline)) static INLINE void interpolate_2d_init(
             interp->data[current_cell] = 0;
             break;
           case boundary_condition_const: {
-            const int midx = max(idx, 0);
-            const int midy = max(idy, 0);
-            const int row = min(midx, N_data_x - 1);
-            const int col = min(midy, N_data_y - 1);
+            const int row = (x_k < 0.f)
+                                ? 0
+                                : ((x_k >= N_data_x - 1) ? N_data_x - 1
+                                                         : (int)x_k);
+            const int col = (y_k < 0.f)
+                                ? 0
+                                : ((y_k >= N_data_y - 1) ? N_data_y - 1
+                                                         : (int)y_k);
             const int cell_to_get = row * N_data_y + col;
             if (cell_to_get >= N_data_x * N_data_y) {
               error(
@@ -343,6 +349,13 @@ __attribute__((always_inline)) static INLINE void interpolate_2d_init(
         }
         continue;
       }
+
+      /* Data indexes (guaranteed 0 <= idx < N_data_x - 1 and
+       * 0 <= idy < N_data_y - 1) */
+      const int idx = (int)x_k;
+      const float fx = x_k - idx;
+      const int idy = (int)y_k;
+      const float fy = y_k - idy;
 
       /* Interpolate data[i][j] <=> data[i * Ny + j] */
       const float fx1 = data[idx * N_data_y + idy] * (1. - fx) +
@@ -366,21 +379,20 @@ __attribute__((always_inline)) static INLINE void interpolate_2d_init(
 __attribute__((always_inline)) static INLINE double interpolate_2d(
     const struct interpolation_2d *interp, float log_x, float log_y) {
 
-  /* Find indices */
+  /* Find floating-point indices */
   const float i = (log_x - interp->xmin) / interp->dx;
-  const int idx = i;
-  const float dx = i - idx;
 
   const int Nx = interp->Nx;
   const int Ny = interp->Ny;
   const int array_size = Nx * Ny;
 
   const float j = (log_y - interp->ymin) / interp->dy;
-  const int idy = j;
-  const float dy = j - idy;
 
-  /* Extrapolate? */
-  if (idx < 0 || idx + 1 >= Nx || idy < 0 || idy + 1 >= Ny) {
+  /* Extrapolate? Test in floating point before casting to avoid negative
+   * values in (-1, 0) truncating to 0 and bypassing the lower-bound check. */
+  if (i < 0.f || i >= Nx - 1 || j < 0.f || j >= Ny - 1) {
+    const int idx = (i < 0.f) ? -1 : ((i >= Nx - 1) ? Nx - 1 : (int)i);
+    const int idy = (j < 0.f) ? -1 : ((j >= Ny - 1) ? Ny - 1 : (int)j);
     switch (interp->boundary_condition) {
       case boundary_condition_error:
         error("Cannot extrapolate");
@@ -418,6 +430,12 @@ __attribute__((always_inline)) static INLINE double interpolate_2d(
         error("Interpolation type not implemented");
     }
   }
+
+  /* In-bounds integer indices (0 <= idx < Nx - 1 and 0 <= idy < Ny - 1) */
+  const int idx = (int)i;
+  const float dx = i - idx;
+  const int idy = (int)j;
+  const float dy = j - idy;
 
   /* interpolate */
   if ((idx * Ny + idy) >= array_size || ((idx + 1) * Ny + idy) >= array_size ||

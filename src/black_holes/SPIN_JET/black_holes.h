@@ -542,11 +542,15 @@ __attribute__((always_inline)) INLINE static void black_holes_swallow_part(
  * @param time Time since the start of the simulation (non-cosmo mode).
  * @param with_cosmology Are we running with cosmology?
  * @param props The properties of the black hole scheme.
+ * @param constants The physical constants in internal units.
+ * @param dim The dimensions of the simulation box.
+ * @param periodic Are we running with periodic boundary conditions?
  */
 __attribute__((always_inline)) INLINE static void black_holes_swallow_bpart(
     struct bpart *bpi, const struct bpart *bpj, const struct cosmology *cosmo,
     const double time, const int with_cosmology,
-    const struct black_holes_props *props, const struct phys_const *constants) {
+    const struct black_holes_props *props, const struct phys_const *constants,
+    const double dim[3], const int periodic) {
 
   /* Get the current dynamical masses */
   const float bpi_dyn_mass = bpi->mass;
@@ -569,7 +573,7 @@ __attribute__((always_inline)) INLINE static void black_holes_swallow_bpart(
   }
 
   /* Evolve the black hole spin. */
-  black_hole_merger_spin_evolve(bpi, bpj, constants);
+  black_hole_merger_spin_evolve(bpi, bpj, constants, dim, periodic);
 
   /* Increase the masses of the BH. */
   bpi->mass += bpj->mass;
@@ -682,15 +686,6 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
   bp->number_of_time_steps++;
 
   if (dt == 0. || bp->rho_gas == 0.) return;
-
-#ifdef SWIFT_DEBUG_CHECKS
-  if (bp->num_ngbs <= 0) {
-    error(
-        "The number of BH neighbours is %d, despite the fact that the gas "
-        " density in the BH kernel is non-zero.",
-        bp->num_ngbs);
-  }
-#endif
 
   /* Gather some physical constants (all in internal units) */
   const double G = constants->const_newton_G;
@@ -1085,43 +1080,56 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
 
   /* Below we compute energy required to have a feedback event(s)
    * Note that we have subtracted the particles we swallowed from the ngb_mass
-   * and num_ngbs accumulators. */
-
-  /* Update the heating temperature of the BH */
-  bp->delta_T = black_hole_feedback_delta_T(bp, props, cosmo, constants);
-
-  /* Mean gas particle mass in the BH's kernel */
-  const double mean_ngb_mass = bp->ngb_mass / ((double)bp->num_ngbs);
-  /* Energy per unit mass corresponding to the temperature jump delta_T */
-  double delta_u = bp->delta_T * props->temp_to_u_factor;
-  /* Number of energy injections at this time-step (will be computed below) */
+   * and num_ngbs accumulators, so num_ngbs can be 0 if all neighbours were
+   * swallowed in this step. */
+  const int has_remaining_ngbs = (bp->num_ngbs > 0 && bp->ngb_mass > 0.f);
+  double mean_ngb_mass = 0.;
+  double delta_u = 0.;
+  double E_feedback_event = DBL_MAX;
+  float V_jet = 0.f;
+  double E_jet_event = DBL_MAX;
   int number_of_energy_injections;
-  /* Average total energy needed to heat the target number of Ngbs */
-  const double E_feedback_event =
-      delta_u * mean_ngb_mass * props->num_ngbs_to_heat;
 
-  /* Compute and store BH heating-limited time-step */
-  if (luminosity > 0.) {
-    const float dt_acc = delta_u * mean_ngb_mass * props->num_ngbs_to_heat /
-                         (luminosity * props->epsilon_f);
-    bp->dt_heat = max(dt_acc, props->time_step_min);
+  if (has_remaining_ngbs) {
+    /* Update the heating temperature of the BH */
+    bp->delta_T = black_hole_feedback_delta_T(bp, props, cosmo, constants);
+
+    /* Mean gas particle mass in the BH's kernel */
+    mean_ngb_mass = bp->ngb_mass / ((double)bp->num_ngbs);
+    /* Energy per unit mass corresponding to the temperature jump delta_T */
+    delta_u = bp->delta_T * props->temp_to_u_factor;
+    /* Average total energy needed to heat the target number of Ngbs */
+    E_feedback_event = delta_u * mean_ngb_mass * props->num_ngbs_to_heat;
+
+    /* Compute and store BH heating-limited time-step */
+    if (luminosity > 0.) {
+      const float dt_acc = delta_u * mean_ngb_mass * props->num_ngbs_to_heat /
+                           (luminosity * props->epsilon_f);
+      bp->dt_heat = max(dt_acc, props->time_step_min);
+    } else {
+      bp->dt_heat = FLT_MAX;
+    }
+
+    /* Compute and store BH jet-limited time-step */
+    bp->v_jet = black_hole_feedback_dv_jet(bp, props, cosmo, constants);
+    V_jet = bp->v_jet;
+    if (jet_power > 0.) {
+      const float dt_acc2 =
+          0.5 * mean_ngb_mass * V_jet * V_jet / (jet_power * props->eps_f_jet);
+      bp->dt_jet = max(dt_acc2, props->time_step_min);
+    } else {
+      bp->dt_jet = FLT_MAX;
+    }
+
+    /* Calculate energy required for a jet event (with N_jet particles kicked) */
+    E_jet_event = 0.5 * V_jet * V_jet * mean_ngb_mass * props->N_jet;
   } else {
     bp->dt_heat = FLT_MAX;
-  }
-
-  /* Compute and store BH jet-limited time-step */
-  bp->v_jet = black_hole_feedback_dv_jet(bp, props, cosmo, constants);
-  const float V_jet = bp->v_jet;
-  if (jet_power > 0.) {
-    const float dt_acc2 =
-        0.5 * mean_ngb_mass * V_jet * V_jet / (jet_power * props->eps_f_jet);
-    bp->dt_jet = max(dt_acc2, props->time_step_min);
-  } else {
     bp->dt_jet = FLT_MAX;
   }
 
   /* Are we doing some feedback? */
-  if (bp->energy_reservoir > E_feedback_event) {
+  if (has_remaining_ngbs && bp->energy_reservoir > E_feedback_event) {
 
     /* Probability of heating. Relevant only for the stochastic model. */
     double prob = bp->energy_reservoir / (delta_u * bp->ngb_mass);
@@ -1241,11 +1249,8 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
     bp->to_distribute.AGN_number_of_energy_injections = 0;
   }
 
-  /* Calculate energy required for a jet event (with N_jet particles kicked) */
-  const double E_jet_event = 0.5 * V_jet * V_jet * mean_ngb_mass * props->N_jet;
-
-  /* Are we doing some feedback? */
-  if (bp->jet_reservoir > E_jet_event) {
+  /* Are we doing some jet feedback? */
+  if (has_remaining_ngbs && bp->jet_reservoir > E_jet_event) {
 
     int number_of_jet_injections;
     double delta_u_jet = 0.5 * V_jet * V_jet;
@@ -1299,11 +1304,12 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
 
       } else {
 
-        /* Track how many unsuccessful jet injections happened. */
+        /* Track how many unsuccessful jet injections happened and invalidate
+         * both halves of the pair so runner_iact_nonsym_bh_gas_feedback skips
+         * this pair without truncating later valid pairs. */
         N_unsuccessful_jet_injections += 2;
-
-        /* Reduce the number of jet injections to be handed out. */
-        bp->to_distribute.AGN_number_of_jet_injections -= 2;
+        bp->rays_jet[i].id_min_length = -1;
+        bp->rays_jet_pos[i].id_min_length = -1;
       }
     }
 
@@ -1319,6 +1325,12 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
      * this BH has not been swallowed by the same BH). */
     const int N_successful_jet_injections =
         number_of_jet_injections - N_unsuccessful_jet_injections;
+
+    /* If no pairs succeeded, avoid entering the jet feedback loop */
+    if (N_successful_jet_injections == 0) {
+      bp->to_distribute.AGN_number_of_jet_injections = 0;
+      bp->to_distribute.AGN_delta_u_jet = 0.f;
+    }
 
     /* If we will be kicking something, choose a new direction for the jets.
      * This is done by randomly generating a unit vector within a cone of a
@@ -1392,9 +1404,13 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
     if (spin_magnitude > 0.1) {
       epsilon_spin = 0.01 * spin_magnitude;
     }
-    float dt_ang_mom = epsilon_spin /
-                       fabsf(black_hole_spinup_rate(bp, constants, props)) *
-                       bp->subgrid_mass / bp->accretion_rate;
+    const float spinup_rate =
+        fabsf(black_hole_spinup_rate(bp, constants, props));
+    float dt_ang_mom =
+        (spinup_rate > 0.f)
+            ? (epsilon_spin / spinup_rate * bp->subgrid_mass /
+               bp->accretion_rate)
+            : FLT_MAX;
 
     /* We now compute the angular-momentum (direction) time-step. We allow
        the anticipated warp angular momentum along the direction perpendicular
@@ -1407,22 +1423,25 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
          the current spin vector */
 
       if (spec_ang_mom_norm > 0.) {
-        const float cosine = (bp->spec_angular_momentum_gas[0] *
+        const float cosine = fminf(
+            1.f, fmaxf(-1.f, (bp->spec_angular_momentum_gas[0] *
                                   bp->angular_momentum_direction[0] +
                               bp->spec_angular_momentum_gas[1] *
                                   bp->angular_momentum_direction[1] +
                               bp->spec_angular_momentum_gas[2] *
                                   bp->angular_momentum_direction[2]) /
-                             spec_ang_mom_norm;
-        /* Compute sine, i.e. the componenent perpendicular to that. */
-        const float sine = fmaxf(0., sqrtf(1. - cosine * cosine));
+                                 spec_ang_mom_norm));
+        /* Compute sine, i.e. the component perpendicular to that. */
+        const float sine = sqrtf(fmaxf(0.f, 1.f - cosine * cosine));
 
-        const float dt_redirection =
-            0.1 * black_hole_warp_mass(bp, constants, props) *
-            black_hole_angular_momentum_magnitude(bp, constants) /
-            (bp->accretion_rate *
-             black_hole_warp_angular_momentum(bp, constants, props) * sine);
-        dt_ang_mom = min(dt_ang_mom, dt_redirection);
+        if (sine > 0.f) {
+          const float dt_redirection =
+              0.1 * black_hole_warp_mass(bp, constants, props) *
+              black_hole_angular_momentum_magnitude(bp, constants) /
+              (bp->accretion_rate *
+               black_hole_warp_angular_momentum(bp, constants, props) * sine);
+          dt_ang_mom = min(dt_ang_mom, dt_redirection);
+        }
       }
     }
 
@@ -1479,14 +1498,14 @@ __attribute__((always_inline)) INLINE static void black_holes_end_reposition(
       const double dx = bp->reposition.delta_x[0];
       const double dy = bp->reposition.delta_x[1];
       const double dz = bp->reposition.delta_x[2];
-      const double d = sqrt(dx * dx + dy * dy + dz * dz);
+      const double d_phys = sqrt(dx * dx + dy * dy + dz * dz) * cosmo->a;
 
       /* Convert target reposition velocity to a fractional reposition
-       * along reposition.delta_x */
+       * along reposition.delta_x (converting comoving d to physical) */
 
       /* Exclude the pathological case of repositioning by zero distance */
-      if (d > 0) {
-        double repos_frac = repos_vel * dt / d;
+      if (d_phys > 0.) {
+        double repos_frac = repos_vel * dt / d_phys;
 
         /* We should never get negative repositioning fractions... */
         if (repos_frac < 0)
@@ -1553,6 +1572,8 @@ __attribute__((always_inline)) INLINE static void black_holes_reset_feedback(
 
   bp->to_distribute.AGN_delta_u = 0.f;
   bp->to_distribute.AGN_number_of_energy_injections = 0;
+  bp->to_distribute.AGN_delta_u_jet = 0.f;
+  bp->to_distribute.AGN_number_of_jet_injections = 0;
 
 #ifdef DEBUG_INTERACTIONS_BLACK_HOLES
   for (int i = 0; i < MAX_NUM_OF_NEIGHBOURS_STARS; ++i)

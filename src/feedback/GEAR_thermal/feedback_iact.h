@@ -161,25 +161,31 @@ runner_iact_nonsym_feedback_apply(
                               si->feedback_data.winds.energy_ejected);
 
       /* norm of physical velocities of the gas particle j */
-      const float norm2_v_p =
-          v_j_p[0] * v_j_p[0] + v_j_p[1] * v_j_p[1] + v_j_p[2] * v_j_p[2];
+      const double norm2_v_p = (double)v_j_p[0] * v_j_p[0] +
+                               (double)v_j_p[1] * v_j_p[1] +
+                               (double)v_j_p[2] * v_j_p[2];
 
       double delta_p_lab_frame[3];
+      double delta_p_gas[3];
 
       for (int i = 0; i < 3; i++) {
-        /* the unit direction from the gas particle j to the star particle i */
+        /* Unit direction from gas particle j to star particle i; wind ejecta
+         * move radially outward along -unit_direction in the star rest frame.
+         */
         const float unit_direction = dx_p[i] / r_p;
-        /* the additional momentum due to change of frame of reference (from
-         * star particle frame to lab frame) */
-        const float change_of_frame_delta_p =
-            si->feedback_data.winds.mass_ejected * v_i_p[i];
-        /* momentum in lab frame due to the ejecta */
-        delta_p_lab_frame[i] =
-            weight * (p_ej + change_of_frame_delta_p) * unit_direction;
 
-        /* Give the comoving momentum to the gas particle.
-         * The minus sign comes from the direction of dx (si - pj) */
-        xpj->feedback_data.delta_p[i] -= delta_p_lab_frame[i] * a;
+        /* Momentum of the wind ejecta in the lab frame:
+         * p_ej_lab = weight * (-p_ej * n_{j->i} + m_ej * v_i_p) */
+        delta_p_lab_frame[i] =
+            weight * (-p_ej * unit_direction + m_ej * v_i_p[i]);
+
+        /* Net physical momentum impulse on gas particle j,
+         * new_mass * (v_j_new - v_j_old) = p_ej_lab - dm_SW * v_j_p. */
+        delta_p_gas[i] = delta_p_lab_frame[i] - dm_SW * v_j_p[i];
+
+        /* Give the comoving momentum impulse to the gas particle (applied in
+         * feedback_update_part as v_full += delta_p / new_mass). */
+        xpj->feedback_data.delta_p[i] += delta_p_gas[i] * a;
       }
 
       const double norm2_delta_p_lab_frame =
@@ -196,9 +202,10 @@ runner_iact_nonsym_feedback_apply(
       /* The additional energy received by the gas particle j due to the
        * momentum of the star particle i */
       const double dE_change_of_frame =
-          0.5 * (norm2_delta_p_lab_frame - norm2_delta_p) /
-          (weight * si->feedback_data.winds.mass_ejected);
-      /* The total energy received from the gas particle j in the laboratory
+          dm_SW > 0.0
+              ? 0.5 * (norm2_delta_p_lab_frame - norm2_delta_p) / dm_SW
+              : 0.0;
+      /* The total energy received by the gas particle j in the laboratory
        * frame of reference */
       const double dE_lab_frame = weighted_energy + dE_change_of_frame;
 
@@ -207,19 +214,21 @@ runner_iact_nonsym_feedback_apply(
       const double p_new[3] = {mj * v_j_p[0] + delta_p_lab_frame[0],
                                mj * v_j_p[1] + delta_p_lab_frame[1],
                                mj * v_j_p[2] + delta_p_lab_frame[2]};
-      const double norm2_p_new = {p_new[0] * p_new[0] + p_new[1] * p_new[1] +
-                                  p_new[2] * p_new[2]};
+      const double norm2_p_new = p_new[0] * p_new[0] + p_new[1] * p_new[1] +
+                                 p_new[2] * p_new[2];
 
       /* The new and old kinetic energy of the gas particle j */
       const double new_kinetic_energy = 0.5 * norm2_p_new / new_mass;
-      const float old_kinetic_energy = 0.5 * mj * norm2_v_p;
+      const double old_kinetic_energy = 0.5 * mj * norm2_v_p;
 
       /* The additional specific internal energy of the gas particle j.
         Ekin_new + U_new = Ekin_old + U_old + dEtot
         -> du = (U_new - U_old) / new_mass = (Ekin_old + dEtot - Ekin_new) /
         new_mass */
       const float du =
-          (old_kinetic_energy + dE_lab_frame - new_kinetic_energy) / new_mass;
+          (float)fmax(0.0, (old_kinetic_energy + dE_lab_frame -
+                            new_kinetic_energy) /
+                               new_mass);
       xpj->feedback_data.delta_u += du;
 
       /* Only used in non-cosmological simulations. Has to be
@@ -228,24 +237,24 @@ runner_iact_nonsym_feedback_apply(
         /* Calculate the velocity without Hubble flow for signal velocity */
         const float v_i_without_Hubble_flow[3] = {
             si->v[0] * a_inv, si->v[1] * a_inv, si->v[2] * a_inv};
+        const float v_j_without_Hubble_flow[3] = {
+            xpj->v_full[0] * a_inv, xpj->v_full[1] * a_inv,
+            xpj->v_full[2] * a_inv};
         float delta_p_without_Hubble[3];
         for (int i = 0; i < 3; i++) {
-          /* the unit direction from the gas particle j to the star particle i
-           */
+          /* Unit direction from gas particle j to star particle i */
           const float unit_direction = dx_p[i] / r_p;
-          /* the additional momentum due to change of frame of reference (from
-           * star particle frame to lab frame) */
-          const float change_of_frame_without_Hubble =
-              si->feedback_data.winds.mass_ejected * v_i_without_Hubble_flow[i];
-          /* momentum in lab frame due to the ejecta */
+          /* Momentum impulse on gas particle j without Hubble flow */
           delta_p_without_Hubble[i] =
-              weight * (p_ej + change_of_frame_without_Hubble) * unit_direction;
+              weight *
+                  (-p_ej * unit_direction + m_ej * v_i_without_Hubble_flow[i]) -
+              dm_SW * v_j_without_Hubble_flow[i];
         }
         /* The norm of the momentum without the Hubble flow participation */
-        const float norm2_delta_p_without_Hubble = {
+        const float norm2_delta_p_without_Hubble =
             delta_p_without_Hubble[0] * delta_p_without_Hubble[0] +
             delta_p_without_Hubble[1] * delta_p_without_Hubble[1] +
-            delta_p_without_Hubble[2] * delta_p_without_Hubble[2]};
+            delta_p_without_Hubble[2] * delta_p_without_Hubble[2];
 
         /* Update the signal velocity of the gas particle receiving a kick.
            We want to subtract the Hubble flow participation in the signal
@@ -257,7 +266,10 @@ runner_iact_nonsym_feedback_apply(
       /* Lifetime-cumulative tracer, using this branch's own locally-computed
          momentum/energy (not the shared feedback_data.delta_p/delta_u,
          which the SN branch below can also add to this same step). */
-      const float delta_p_mag_winds = (float)sqrt(norm2_delta_p_lab_frame);
+      const double norm2_delta_p_gas = delta_p_gas[0] * delta_p_gas[0] +
+                                       delta_p_gas[1] * delta_p_gas[1] +
+                                       delta_p_gas[2] * delta_p_gas[2];
+      const float delta_p_mag_winds = (float)sqrt(norm2_delta_p_gas);
       tracers_after_stellar_winds_feedback_part(
           xpj, delta_p_mag_winds, (float)du,
           delta_p_mag_winds / (float)new_mass);

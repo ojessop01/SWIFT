@@ -65,7 +65,7 @@ runner_iact_nonsym_bh_gas_density(
 
   /* Get r. */
   const float r = sqrtf(r2);
-  const float r_inv = 1.f / r;
+  const float r_inv = (r > 0.f) ? (1.f / r) : FLT_MAX;
 
   /* Compute the kernel function */
   const float hi_inv = 1.0f / hi;
@@ -178,19 +178,21 @@ runner_iact_nonsym_bh_gas_density(
   } /* End of accretion contribution calculation */
 
   /* Need to compute gas vorticity around the black hole, in analogy to
-   * calculation for Balsara switch in hydro part */
+   * calculation for Balsara switch in hydro part. Guard against r == 0
+   * (coincident particles) to avoid 0 * Inf = NaN. */
+  if (r > 0.f) {
+    /* Factor to make sure we get curl, not angular momentum */
+    const float faci = mj * wi_dx * r_inv;
 
-  /* Factor to make sure we get curl, not angular momentum */
-  const float faci = mj * wi_dx * r_inv;
+    /* Compute dv cross r */
+    const float v_cross_r[3] = {dv[1] * dx[2] - dv[2] * dx[1],
+                                dv[2] * dx[0] - dv[0] * dx[2],
+                                dv[0] * dx[1] - dv[1] * dx[0]};
 
-  /* Compute dv cross r */
-  const float v_cross_r[3] = {dv[1] * dx[2] - dv[2] * dx[1],
-                              dv[2] * dx[0] - dv[0] * dx[2],
-                              dv[0] * dx[1] - dv[1] * dx[0]};
-
-  bi->curl_v_gas[0] += faci * v_cross_r[0];
-  bi->curl_v_gas[1] += faci * v_cross_r[1];
-  bi->curl_v_gas[2] += faci * v_cross_r[2];
+    bi->curl_v_gas[0] += faci * v_cross_r[0];
+    bi->curl_v_gas[1] += faci * v_cross_r[1];
+    bi->curl_v_gas[2] += faci * v_cross_r[2];
+  }
 
 #ifdef DEBUG_INTERACTIONS_BH
   /* Update ngb counters */
@@ -455,7 +457,8 @@ runner_iact_nonsym_bh_gas_repos(
       /* Compute the maximum allowed velocity */
       float v2_max = bh_props->max_reposition_velocity_ratio *
                      bh_props->max_reposition_velocity_ratio *
-                     bi->sound_speed_gas * bi->sound_speed_gas;
+                     bi->sound_speed_gas * bi->sound_speed_gas *
+                     cosmo->a_factor_sound_speed * cosmo->a_factor_sound_speed;
 
       /* If desired, limit the value of the threshold (v2_max) to be no
        * smaller than a user-defined value */
@@ -716,7 +719,8 @@ runner_iact_nonsym_bh_bh_repos(const float r2, const float dx[3],
       /* Compute the maximum allowed velocity */
       float v2_max = bh_props->max_reposition_velocity_ratio *
                      bh_props->max_reposition_velocity_ratio *
-                     bi->sound_speed_gas * bi->sound_speed_gas;
+                     bi->sound_speed_gas * bi->sound_speed_gas *
+                     cosmo->a_factor_sound_speed * cosmo->a_factor_sound_speed;
 
       /* If desired, limit the value of the threshold (v2_max) to be no
        * smaller than a user-defined value */

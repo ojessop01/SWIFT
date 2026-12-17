@@ -233,11 +233,14 @@ __attribute__((always_inline)) INLINE static void black_holes_swallow_part(
  * @param with_cosmology Are we running with cosmology?
  * @param props The properties of the black hole scheme.
  * @param constants The physical constants in internal units.
+ * @param dim The dimensions of the simulation box.
+ * @param periodic Are we running with periodic boundary conditions?
  */
 __attribute__((always_inline)) INLINE static void black_holes_swallow_bpart(
     struct bpart *bpi, const struct bpart *bpj, const struct cosmology *cosmo,
     const double time, const int with_cosmology,
-    const struct black_holes_props *props, const struct phys_const *constants) {
+    const struct black_holes_props *props, const struct phys_const *constants,
+    const double dim[3], const int periodic) {
 
   /* Nothing to do here: No merging in the default model */
 }

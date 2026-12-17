@@ -160,6 +160,9 @@ float stellar_evolution_get_solar_abundance(const struct stellar_model *sm,
                                             const char *element_name) {
 
   int element_index = stellar_evolution_get_element_index(sm, element_name);
+  if (element_index < 0) {
+    error("Chemical element %s not found !", element_name);
+  }
   float solar_abundance = sm->solar_abundances[element_index];
 
   return solar_abundance;
@@ -1450,14 +1453,14 @@ void stellar_evolution_compute_preSN_feedback_spart(
  * @param sm stellar_model struct in which pointers to tables
  * set to NULL
  */
-void stellar_evolution_zero_pointers(struct stellar_model sm) {
+void stellar_evolution_zero_pointers(struct stellar_model *sm) {
 
   /* Delegate zeroing to the sub-modules */
-  initial_mass_function_zero_pointers(&sm.imf);
-  lifetime_zero_pointers(&sm.lifetime);
-  supernovae_ii_zero_pointers(&sm.snii);
-  supernovae_ia_zero_pointers(&sm.snia);
-  stellar_wind_zero_pointers(&sm.sw);
+  initial_mass_function_zero_pointers(&sm->imf);
+  lifetime_zero_pointers(&sm->lifetime);
+  supernovae_ii_zero_pointers(&sm->snii);
+  supernovae_ia_zero_pointers(&sm->snia);
+  stellar_wind_zero_pointers(&sm->sw);
 }
 
 /**
