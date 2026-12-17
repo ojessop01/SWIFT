@@ -847,7 +847,13 @@ void write_output_distributed(struct engine *e,
   int snap_count = -1;
   int number_digits = -1;
   if (output_list && output_list->alternative_labels_on) {
-    snap_count = output_list->snapshot_labels[snap_count];
+    if (e->snapshot_output_count < 0 ||
+        (size_t)e->snapshot_output_count >= output_list->size)
+      error(
+          "Snapshot output count (%d) out of range for output list (size %zu)",
+          e->snapshot_output_count, output_list->size);
+    /* Index with e->snapshot_output_count (snap_count is still -1 here). */
+    snap_count = output_list->snapshot_labels[e->snapshot_output_count];
     number_digits = 0;
   } else if (e->snapshot_invoke_stf) {
     snap_count = e->stf_output_count;
@@ -875,32 +881,38 @@ void write_output_distributed(struct engine *e,
       snapshot_subdir_name, e->snapshot_base_name, snapshot_base_name);
 
   /* Are we using a sub-dir? */
-  if (strnlen(e->snapshot_subdir, PARSER_MAX_LINE_SIZE) > 0) {
-    sprintf(dirName, "%s/%s_%0*d", snapshot_subdir_name, snapshot_base_name,
-            number_digits, snap_count);
+  if (strnlen(snapshot_subdir_name, FILENAME_BUFFER_SIZE) > 0) {
+    snprintf(dirName, sizeof(dirName), "%s/%s_%0*d", snapshot_subdir_name,
+             snapshot_base_name, number_digits, snap_count);
 
-    sprintf(fileName, "%s/%s_%0*d/%s_%0*d.%d.hdf5", snapshot_subdir_name,
-            snapshot_base_name, number_digits, snap_count, snapshot_base_name,
-            number_digits, snap_count, mpi_rank);
+    snprintf(fileName, sizeof(fileName), "%s/%s_%0*d/%s_%0*d.%d.hdf5",
+             snapshot_subdir_name, snapshot_base_name, number_digits,
+             snap_count, snapshot_base_name, number_digits, snap_count,
+             mpi_rank);
 
-    sprintf(fileName_base, "%s/%s_%0*d/%s_%0*d", snapshot_subdir_name,
-            snapshot_base_name, number_digits, snap_count, snapshot_base_name,
-            number_digits, snap_count);
+    snprintf(fileName_base, sizeof(fileName_base), "%s/%s_%0*d/%s_%0*d",
+             snapshot_subdir_name, snapshot_base_name, number_digits,
+             snap_count, snapshot_base_name, number_digits, snap_count);
 
   } else {
-    sprintf(dirName, "%s_%0*d", snapshot_base_name, number_digits, snap_count);
+    snprintf(dirName, sizeof(dirName), "%s_%0*d", snapshot_base_name,
+             number_digits, snap_count);
 
-    sprintf(fileName, "%s_%0*d/%s_%0*d.%d.hdf5", snapshot_base_name,
-            number_digits, snap_count, snapshot_base_name, number_digits,
-            snap_count, mpi_rank);
+    snprintf(fileName, sizeof(fileName), "%s_%0*d/%s_%0*d.%d.hdf5",
+             snapshot_base_name, number_digits, snap_count, snapshot_base_name,
+             number_digits, snap_count, mpi_rank);
 
-    sprintf(fileName_base, "%s_%0*d/%s_%0*d", snapshot_base_name, number_digits,
-            snap_count, snapshot_base_name, number_digits, snap_count);
+    snprintf(fileName_base, sizeof(fileName_base), "%s_%0*d/%s_%0*d",
+             snapshot_base_name, number_digits, snap_count, snapshot_base_name,
+             number_digits, snap_count);
   }
 
-  /* Create the directory */
-  if (mpi_rank == 0) safe_checkdir(snapshot_subdir_name, /*create=*/1);
-  if (mpi_rank == 0) safe_checkdir(dirName, /*create=*/1);
+  /* Create the directories */
+  if (mpi_rank == 0) {
+    io_make_snapshot_subdir(snapshot_subdir_name);
+    io_make_snapshot_subdir(e->snapshot_subdir);
+    safe_checkdir(dirName, /*create=*/1);
+  }
   MPI_Barrier(comm);
 
   /* Do we want to sub-sample any of the arrays */
@@ -1009,9 +1021,9 @@ void write_output_distributed(struct engine *e,
 
   /* Use a single Lustre stripe with a rank-based OST offset? */
   if (e->snapshot_lustre_OST_checks != 0) {
-
+#ifdef HAVE_LUSTREAPI
     /* Gather information about the current state of the OSTs. */
-    struct swift_ost_store ost_infos;
+    struct swift_ost_store ost_infos = {0};
 
     /* Select good OSTs sorted by free space. */
     if (e->nodeID == 0) {
@@ -1043,13 +1055,24 @@ void write_output_distributed(struct engine *e,
 
       /* Finished with this. */
       swift_ost_store_free(&ost_infos);
-    } else if (e->nodeID == 0) {
-      swift_ost_store_free(&ost_infos);
+    } else {
+      if (e->nodeID == 0) {
+        swift_ost_store_free(&ost_infos);
+        message("Disabling further lustre OST checks");
+      }
 
-      /* Don't try this again until next launch. */
+      /* Disable on all ranks so rank 0 does not skip MPI_Bcast on the next
+       * snapshot while other ranks block waiting for it. */
       e->snapshot_lustre_OST_checks = 0;
-      message("Disabling further lustre OST checks");
     }
+#else
+    if (e->nodeID == 0) {
+      message(
+          "Lustre API support not compiled in; disabling further lustre OST "
+          "checks");
+    }
+    e->snapshot_lustre_OST_checks = 0;
+#endif
   }
 
   /* Set the minimal API version to avoid issues with advanced features */

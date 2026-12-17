@@ -124,8 +124,10 @@ void read_array_parallel_chunk(hid_t h_data, hid_t h_plist_id,
   if (N * props.dimension * typeSize > HDF5_PARALLEL_IO_MAX_BYTES)
     error("Dataset too large to be read in one pass!");
 
-  /* Allocate temporary buffer */
-  void *temp = malloc(num_elements * typeSize);
+  /* Allocate temporary buffer (at least 1 byte when N == 0 so malloc never
+   * returns NULL and H5Dread always receives a valid non-NULL pointer). */
+  const size_t alloc_bytes = (N > 0) ? num_elements * typeSize : 1;
+  void *temp = malloc(alloc_bytes);
   if (temp == NULL) error("Unable to allocate memory for temporary buffer");
 
   /* Prepare information for hyper-slab */
@@ -147,10 +149,25 @@ void read_array_parallel_chunk(hid_t h_data, hid_t h_plist_id,
 
   /* Create data space in memory */
   const hid_t h_memspace = H5Screate_simple(rank, shape, NULL);
+  if (h_memspace < 0)
+    error("Error while creating memory data space for field '%s'.", props.name);
 
   /* Select hyper-slab in file */
   const hid_t h_filespace = H5Dget_space(h_data);
-  H5Sselect_hyperslab(h_filespace, H5S_SELECT_SET, offsets, NULL, shape, NULL);
+  if (h_filespace < 0)
+    error("Error while getting file data space for field '%s'.", props.name);
+
+  if (N > 0) {
+    if (H5Sselect_hyperslab(h_filespace, H5S_SELECT_SET, offsets, NULL, shape,
+                            NULL) < 0)
+      error("Error while selecting hyperslab for field '%s'.", props.name);
+  } else {
+    if (H5Sselect_none(h_filespace) < 0)
+      error("Error while clearing file selection for field '%s'.", props.name);
+    if (H5Sselect_none(h_memspace) < 0)
+      error("Error while clearing memory selection for field '%s'.",
+            props.name);
+  }
 
   /* Read HDF5 dataspace in temporary buffer */
   /* Dirty version that happens to work for vectors but should be improved */
@@ -158,6 +175,13 @@ void read_array_parallel_chunk(hid_t h_data, hid_t h_plist_id,
   const hid_t h_err = H5Dread(h_data, io_hdf5_type(props.type), h_memspace,
                               h_filespace, h_plist_id, temp);
   if (h_err < 0) error("Error while reading data array '%s'.", props.name);
+
+  if (N == 0) {
+    free(temp);
+    H5Sclose(h_filespace);
+    H5Sclose(h_memspace);
+    return;
+  }
 
   /* Unit conversion if necessary */
   const double factor =
@@ -267,6 +291,7 @@ void read_array_parallel_chunk(hid_t h_data, hid_t h_plist_id,
  */
 void read_array_parallel(hid_t grp, struct io_props props, size_t N,
                          long long N_total, int mpi_rank, long long offset,
+                         MPI_Comm comm,
                          const struct unit_system *internal_units,
                          const struct unit_system *ic_units, int cleanup_h,
                          int cleanup_sqrt_a, double h, double a) {
@@ -300,6 +325,17 @@ void read_array_parallel(hid_t grp, struct io_props props, size_t N,
   /* Open data space in file */
   const hid_t h_data = H5Dopen2(grp, props.name, H5P_DEFAULT);
   if (h_data < 0) error("Error while opening data space '%s'.", props.name);
+
+  /* Verify on-disk dataset extent matches expected element count */
+  const hsize_t expected_elements =
+      (hsize_t)N_total * (hsize_t)props.dimension;
+  const hsize_t disk_elements = io_get_number_element_in_dataset(h_data);
+  if (disk_elements != expected_elements)
+    error(
+        "Dataset '%s' has %llu elements on disk, expected %llu (N_total=%lld, "
+        "dim=%d).",
+        props.name, (unsigned long long)disk_elements,
+        (unsigned long long)expected_elements, N_total, props.dimension);
 
 /* Parallel-HDF5 1.10.2 incorrectly reads data that was compressed */
 /* We detect this here and crash with an error message instead of  */
@@ -384,8 +420,7 @@ void read_array_parallel(hid_t grp, struct io_props props, size_t N,
     }
 
     /* Do we need to run again ? */
-    MPI_Allreduce(MPI_IN_PLACE, &redo, 1, MPI_SIGNED_CHAR, MPI_MAX,
-                  MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &redo, 1, MPI_SIGNED_CHAR, MPI_MAX, comm);
 
     if (redo && mpi_rank == 0)
       message("Need to redo one iteration for array '%s'", props.name);
@@ -562,7 +597,7 @@ void prepare_array_parallel(
  */
 void write_array_parallel_chunk(const struct engine *e, hid_t h_data,
                                 const struct io_props props, const size_t N,
-                                const long long offset,
+                                const long long offset, MPI_Comm comm,
                                 const struct unit_system *internal_units,
                                 const struct unit_system *snapshot_units) {
 
@@ -582,7 +617,7 @@ void write_array_parallel_chunk(const struct engine *e, hid_t h_data,
     error("Unable to allocate temporary i/o buffer");
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   ticks tic = getticks();
 #endif
 
@@ -590,7 +625,7 @@ void write_array_parallel_chunk(const struct engine *e, hid_t h_data,
   io_copy_temp_buffer(temp, e, props, N, internal_units, snapshot_units);
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   if (engine_rank == 0)
     message("Copying for '%s' took %.3f %s.", props.name,
             clocks_from_ticks(getticks() - tic), clocks_getunit());
@@ -643,7 +678,7 @@ void write_array_parallel_chunk(const struct engine *e, hid_t h_data,
   H5Pset_dxpl_mpio(h_plist_id, H5FD_MPIO_COLLECTIVE);
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   tic = getticks();
 #endif
 
@@ -653,12 +688,12 @@ void write_array_parallel_chunk(const struct engine *e, hid_t h_data,
   if (h_err < 0) error("Error while writing data array '%s'.", props.name);
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   ticks toc = getticks();
   float ms = clocks_from_ticks(toc - tic);
   int megaBytes = N * props.dimension * typeSize / (1024 * 1024);
   int total = 0;
-  MPI_Reduce(&megaBytes, &total, 1, MPI_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+  MPI_Reduce(&megaBytes, &total, 1, MPI_INT, MPI_SUM, 0, comm);
   if (engine_rank == 0)
     message("H5Dwrite for '%s' (%d MB) took %.3f %s (speed = %f MB/s).",
             props.name, total, ms, clocks_getunit(), total / (ms / 1000.));
@@ -691,7 +726,7 @@ void write_array_parallel(const struct engine *e, hid_t grp,
                           const char *fileName, char *partTypeGroupName,
                           struct io_props props, size_t N,
                           const long long N_total, const int mpi_rank,
-                          long long offset,
+                          long long offset, MPI_Comm comm,
                           const struct unit_system *internal_units,
                           const struct unit_system *snapshot_units) {
 
@@ -716,7 +751,7 @@ void write_array_parallel(const struct engine *e, hid_t grp,
 
     /* Write the first chunk */
     const size_t this_chunk = (N > max_chunk_size) ? max_chunk_size : N;
-    write_array_parallel_chunk(e, h_data, props, this_chunk, offset,
+    write_array_parallel_chunk(e, h_data, props, this_chunk, offset, comm,
                                internal_units, snapshot_units);
 
     /* Compute how many items are left */
@@ -732,8 +767,7 @@ void write_array_parallel(const struct engine *e, hid_t grp,
     }
 
     /* Do we need to run again ? */
-    MPI_Allreduce(MPI_IN_PLACE, &redo, 1, MPI_SIGNED_CHAR, MPI_MAX,
-                  MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &redo, 1, MPI_SIGNED_CHAR, MPI_MAX, comm);
 
     if (redo && e->verbose && mpi_rank == 0)
       message("Need to redo one iteration for array '%s'", props.name);
@@ -743,7 +777,7 @@ void write_array_parallel(const struct engine *e, hid_t grp,
   H5Dclose(h_data);
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   if (engine_rank == 0)
     message("'%s' took %.3f %s.", props.name,
             clocks_from_ticks(getticks() - tic), clocks_getunit());
@@ -861,13 +895,15 @@ void read_ic_parallel(char *fileName, const struct unit_system *internal_units,
         num_files);
 
   /* Read the relevant information and print status */
-  int flag_entropy_temp[swift_type_count];
-  io_read_attribute(h_grp, "Flag_Entropy_ICs", INT, flag_entropy_temp);
+  int flag_entropy_temp[swift_type_count] = {0};
+  io_read_attribute_max(h_grp, "Flag_Entropy_ICs", INT, flag_entropy_temp,
+                        swift_type_count);
   *flag_entropy = flag_entropy_temp[0];
-  io_read_attribute(h_grp, "BoxSize", DOUBLE, boxSize);
-  io_read_attribute(h_grp, "NumPart_Total", LONGLONG, numParticles);
-  io_read_attribute(h_grp, "NumPart_Total_HighWord", LONGLONG,
-                    numParticles_highWord);
+  io_read_attribute_max(h_grp, "BoxSize", DOUBLE, boxSize, 3);
+  io_read_attribute_max(h_grp, "NumPart_Total", LONGLONG, numParticles,
+                        swift_type_count);
+  io_read_attribute_max(h_grp, "NumPart_Total_HighWord", LONGLONG,
+                        numParticles_highWord, swift_type_count);
 
   /* Check that the user is not doing something silly when they e.g. restart
    * from a snapshot by asserting that the current scale-factor (from
@@ -1108,8 +1144,8 @@ void read_ic_parallel(char *fileName, const struct unit_system *internal_units,
 
         /* Read array. */
         read_array_parallel(h_grp, list[i], Nparticles, N_total[ptype],
-                            mpi_rank, offset[ptype], internal_units, ic_units,
-                            cleanup_h, cleanup_sqrt_a, h, a);
+                            mpi_rank, offset[ptype], comm, internal_units,
+                            ic_units, cleanup_h, cleanup_sqrt_a, h, a);
       }
 
     /* Close particle group */
@@ -1560,8 +1596,11 @@ void write_output_parallel(struct engine *e,
       e->stf_output_count, e->snapshot_output_count, e->snapshot_subdir,
       snapshot_subdir_name, e->snapshot_base_name, snapshot_base_name);
 
-  /* Create the directory */
-  if (mpi_rank == 0) safe_checkdir(snapshot_subdir_name, /*create=*/1);
+  /* Create the directories */
+  if (mpi_rank == 0) {
+    io_make_snapshot_subdir(snapshot_subdir_name);
+    io_make_snapshot_subdir(e->snapshot_subdir);
+  }
 
   /* Do we want to sub-sample any of the arrays */
   int subsample[swift_type_count];
@@ -1682,7 +1721,7 @@ void write_output_parallel(struct engine *e,
                  current_selection_name, internal_units, snapshot_units, fof,
                  subsample_any, subsample_fraction);
 
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
 
 #ifdef IO_SPEED_MEASUREMENT
   if (engine_rank == 0)
@@ -1719,6 +1758,9 @@ void write_output_parallel(struct engine *e,
     H5Gclose(h_grp_cells);
     H5Fclose(h_file_cells);
   }
+
+  /* Wait for rank 0 to close the file before collective MPI-IO open */
+  MPI_Barrier(comm);
 
   /* Prepare some file-access properties */
   hid_t plist_id = H5Pcreate(H5P_FILE_ACCESS);
@@ -1763,7 +1805,7 @@ void write_output_parallel(struct engine *e,
 #endif
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   if (engine_rank == 0)
     message("Setting parallel HDF5 access properties took %.3f %s.",
             clocks_from_ticks(getticks() - tic), clocks_getunit());
@@ -1776,7 +1818,7 @@ void write_output_parallel(struct engine *e,
   if (h_file < 0) error("Error while opening file '%s'.", fileName);
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   if (engine_rank == 0)
     message("Opening HDF5 file  took %.3f %s.",
             clocks_from_ticks(getticks() - tic), clocks_getunit());
@@ -2093,7 +2135,8 @@ void write_output_parallel(struct engine *e,
       if (compression_level != compression_do_not_write) {
         write_array_parallel(e, h_grp, fileName, partTypeGroupName, list[i],
                              Nparticles, N_total[ptype], mpi_rank,
-                             offset[ptype], internal_units, snapshot_units);
+                             offset[ptype], comm, internal_units,
+                             snapshot_units);
       }
     }
 
@@ -2108,7 +2151,7 @@ void write_output_parallel(struct engine *e,
     if (sinks_written) swift_free("sinks_written", sinks_written);
 
 #ifdef IO_SPEED_MEASUREMENT
-    MPI_Barrier(MPI_COMM_WORLD);
+    MPI_Barrier(comm);
     tic = getticks();
 #endif
 
@@ -2116,7 +2159,7 @@ void write_output_parallel(struct engine *e,
     H5Gclose(h_grp);
 
 #ifdef IO_SPEED_MEASUREMENT
-    MPI_Barrier(MPI_COMM_WORLD);
+    MPI_Barrier(comm);
     if (engine_rank == 0)
       message("Closing particle group took %.3f %s.",
               clocks_from_ticks(getticks() - tic), clocks_getunit());
@@ -2126,7 +2169,7 @@ void write_output_parallel(struct engine *e,
   }
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   tic = getticks();
 #endif
 
@@ -2136,7 +2179,7 @@ void write_output_parallel(struct engine *e,
   H5Pclose(plist_id);
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   if (engine_rank == 0)
     message("Closing property descriptor took %.3f %s.",
             clocks_from_ticks(getticks() - tic), clocks_getunit());
@@ -2148,7 +2191,7 @@ void write_output_parallel(struct engine *e,
   H5Fclose(h_file);
 
 #ifdef IO_SPEED_MEASUREMENT
-  MPI_Barrier(MPI_COMM_WORLD);
+  MPI_Barrier(comm);
   if (engine_rank == 0)
     message("Closing file took %.3f %s.", clocks_from_ticks(getticks() - tic),
             clocks_getunit());

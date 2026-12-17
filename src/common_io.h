@@ -89,6 +89,8 @@ hsize_t io_get_number_element_in_attribute(hid_t attr);
 hsize_t io_get_number_element_in_dataset(hid_t dataset);
 void io_read_attribute(hid_t grp, const char *name, enum IO_DATA_TYPE type,
                        void *data);
+void io_read_attribute_max(hid_t grp, const char *name, enum IO_DATA_TYPE type,
+                           void *data, hsize_t max_elements);
 void io_read_attribute_graceful(hid_t grp, const char *name,
                                 enum IO_DATA_TYPE type, void *data);
 void io_assert_valid_header_cosmology(hid_t h_grp, double a);

@@ -227,20 +227,19 @@ void xmf_write_groupfooter(FILE *xmfFile, enum part_type ptype) {
 int xmf_precision(enum IO_DATA_TYPE type) {
   switch (type) {
     case INT:
-    case FLOAT:
-      return 4;
-      break;
-    case DOUBLE:
-      return 8;
-      break;
-    case ULONGLONG:
+    case UINT:
+    case LONG:
+    case ULONG:
     case LONGLONG:
-      return 8;
-      break;
+    case ULONGLONG:
     case UINT8:
+    case UINT64:
+    case FLOAT:
+    case DOUBLE:
     case CHAR:
-      return 1;
-      break;
+    case BOOL:
+    case SIZE_T:
+      return (int)io_sizeof_type(type);
     default:
       error("Unsupported type");
   }
@@ -255,16 +254,19 @@ const char *xmf_type(enum IO_DATA_TYPE type) {
     case FLOAT:
     case DOUBLE:
       return "Float";
-      break;
     case INT:
+    case UINT:
+    case LONG:
+    case ULONG:
     case ULONGLONG:
     case LONGLONG:
+    case UINT64:
+    case SIZE_T:
       return "Int";
-      break;
     case UINT8:
     case CHAR:
+    case BOOL:
       return "Char";
-      break;
     default:
       error("Unsupported type");
   }
@@ -288,9 +290,17 @@ const char *xmf_type(enum IO_DATA_TYPE type) {
 void xmf_write_line(FILE *xmfFile, const char *fileName, const int distributed,
                     const char *partTypeGroupName, const char *name, size_t N,
                     int dim, enum IO_DATA_TYPE type) {
+  const char *attr_type;
+  if (dim == 1) {
+    attr_type = "Scalar";
+  } else if (dim == 3) {
+    attr_type = "Vector";
+  } else {
+    attr_type = "Matrix";
+  }
   fprintf(xmfFile,
           "<Attribute Name=\"%s\" AttributeType=\"%s\" Center=\"Node\">\n",
-          name, dim == 1 ? "Scalar" : "Vector");
+          name, attr_type);
   if (dim == 1)
     fprintf(xmfFile,
             "<DataItem Dimensions=\"%zu\" NumberType=\"%s\" "
