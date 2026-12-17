@@ -84,6 +84,9 @@ static void scheduler_extend_unlocks(struct scheduler *s) {
     error("Failed to re-allocate unlocks.");
 
   /* Wait for all writes to the old buffer to complete. */
+  /* Wait until all writers into the old buffer have finished, then publish the
+   * new pointers before raising size_unlocks with release semantics so waiting
+   * threads observe the resized buffers after an acquire load. */
   while (__atomic_load_n(&s->completed_unlock_writes, __ATOMIC_ACQUIRE) <
          size_unlocks_old) {
     cpu_relax();
@@ -1089,6 +1092,8 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
           error("Unknown communication sub-type");
         }
 
+        /* Use MPI-4 large-count routines when available; otherwise guard
+         * against silent size_t-to-int truncation on messages > 2 GiB. */
 #if defined(MPI_VERSION) && MPI_VERSION >= 4
         err = MPI_Irecv_c(buff, (MPI_Count)count, type, t->ci->nodeID, t->flags,
                           subtaskMPI_comms[t->subtype], &t->req);
@@ -1240,6 +1245,8 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
           error("Unknown communication sub-type");
         }
 
+        /* Use MPI-4 large-count routines when available; otherwise guard
+         * against silent size_t-to-int truncation on messages > 2 GiB. */
 #if defined(MPI_VERSION) && MPI_VERSION >= 4
         if (size > s->mpi_message_limit) {
           err = MPI_Isend_c(buff, (MPI_Count)count, type, t->cj->nodeID,
@@ -1471,6 +1478,8 @@ struct task *scheduler_gettask(struct scheduler *s, int qid,
   if (qid >= nr_queues || qid < 0) error("Bad queue ID.");
 
   /* Loop as long as there are tasks... */
+  /* Use acquire loads when spinning on shared queue/waiting counters so
+   * compilers and weak-memory CPUs observe newly enqueued work promptly. */
   while (__atomic_load_n(&s->waiting, __ATOMIC_ACQUIRE) > 0 && res == NULL) {
     /* Try more than once before sleeping. */
     for (int tries = 0;

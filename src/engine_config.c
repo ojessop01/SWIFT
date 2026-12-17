@@ -1044,6 +1044,9 @@ void engine_config(int restart, int fof, struct engine *e,
       e->runners[k].cpuid = cpuid[coreid];
 
       if (nr_queues < e->nr_threads)
+        /* Index queues with rank-local coreid (in [0, nr_affinity_cores))
+         * rather than OS physical cpuid[coreid], which can exceed
+         * nr_affinity_cores on multi-rank-per-node pinned runs. */
         e->runners[k].qid = coreid * nr_queues / nr_affinity_cores;
       else
         e->runners[k].qid = k;

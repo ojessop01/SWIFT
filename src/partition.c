@@ -706,6 +706,8 @@ static int check_complete(struct space *s, int verbose, int nregions) {
   int failed = 0;
   for (int i = 0; i < nregions; i++) present[i] = 0;
   for (int i = 0; i < s->nr_cells; i++) {
+    /* Valid region IDs are in [0, nregions); flag out-of-range nodeIDs so
+     * check_complete reports failure instead of indexing present[] OOB. */
     if (s->cells_top[i].nodeID >= 0 && s->cells_top[i].nodeID < nregions)
       present[s->cells_top[i].nodeID]++;
     else {

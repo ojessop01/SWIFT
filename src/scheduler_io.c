@@ -249,6 +249,7 @@ static void task_dependency_sum(void *in_p, void *out_p, int *len,
           min(out[i].task_in_is_grav_super, in[i].task_in_is_grav_super);
 
       /* Get the task out level */
+      /* Accumulate into destination slot k (matched to in[i]'s slot j). */
       out[i].task_out_is_top[k] =
           min(out[i].task_out_is_top[k], in[i].task_out_is_top[j]);
       out[i].task_out_is_hydro_super[k] = min(out[i].task_out_is_hydro_super[k],
@@ -760,6 +761,7 @@ void scheduler_write_cell_dependencies(struct scheduler *s, int verbose,
 
   /* Keep track whether the requested cell is also involved in the
    * dependency */
+  /* Heap-allocate to avoid overflowing the thread stack (~1.5 MB VLA). */
   int (*cell_involved)[MAX_NUMBER_DEP] = (int (*)[MAX_NUMBER_DEP])malloc(
       (size_t)nber_tasks * sizeof(*cell_involved));
 

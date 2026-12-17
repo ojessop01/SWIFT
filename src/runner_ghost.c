@@ -2064,7 +2064,8 @@ void runner_do_sinks_density_ghost(struct runner *r, struct cell *c,
       }
     }
 
-    /* Be clean */
+    /* Always free temporary search buffers, including when use_fixed_r_cut
+     * skips the smoothing-length loop above. */
     free(left);
     free(right);
     free(sid);

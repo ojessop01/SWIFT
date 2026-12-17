@@ -483,6 +483,8 @@ void ACCUMULATE_SIZES_MAPPER(spart);
 static int ptrcmp(const void *p1, const void *p2) {
   const double *v1 = *(const double *const *)p1;
   const double *v2 = *(const double *const *)p2;
+  /* Avoid (*v1) - (*v2), which truncates fractional differences to 0 and
+   * overflows int for large weight differences. */
   return (*v1 > *v2) - (*v1 < *v2);
 }
 
