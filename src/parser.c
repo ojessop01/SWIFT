@@ -49,7 +49,8 @@
 /* Alias of long long needed and used only for the preprocessor definitions */
 typedef long long longlong;
 
-/* Per-file state maintained while parsing a YAML parameter file. */
+/* Per-file state maintained while parsing a YAML parameter file (avoids
+ * leaking static state across sequential parser_read_file calls). */
 struct parser_state {
   int lineNumber;
   int inSection;

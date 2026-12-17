@@ -1225,6 +1225,8 @@ int csds_read_timestamp(const struct csds_writer *log, integertime_t *t,
  * @param stream the file stream
  */
 void csds_struct_dump(const struct csds_writer *log, FILE *stream) {
+  /* Dump only the writer metadata; log->list_fields contains C function
+   * pointers and is rebuilt deterministically by csds_init_masks on restore. */
   restart_write_blocks((void *)log, sizeof(struct csds_writer), 1, stream,
                        "csds", "csds");
 }

@@ -94,6 +94,8 @@ static int argparse_getvalue(struct argparse *self,
       }
       const long val = strtol(arg, (char **)&s, 0);
       if (errno) argparse_error(self, opt, strerror(errno), flags);
+      /* Reject empty/whitespace-only inputs (s == arg) and trailing garbage,
+       * and guard against silent 64-bit-to-32-bit truncation on LP64. */
       if (s == arg || s[0] != '\0')
         argparse_error(self, opt, "expects an integer value", flags);
 #if LONG_MAX > INT_MAX || LONG_MIN < INT_MIN
@@ -118,6 +120,7 @@ static int argparse_getvalue(struct argparse *self,
       }
       const float val = strtof(arg, (char **)&s);
       if (errno) argparse_error(self, opt, strerror(errno), flags);
+      /* Reject empty/whitespace-only inputs (s == arg) and trailing garbage. */
       if (s == arg || s[0] != '\0')
         argparse_error(self, opt, "expects a numerical value", flags);
       *(float *)opt->value = val;
