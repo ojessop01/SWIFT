@@ -32,6 +32,7 @@
 #include "memuse.h"
 
 #include <float.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,6 +143,19 @@ hashmap_chunk_t *hashmap_get_chunk(hashmap_t *m) {
 }
 
 /**
+ * @brief Advance a 64-bit SplitMix64 state and return the next hashed value.
+ *
+ * Preserves all 64 bits of the key and provides full bit avalanche for both
+ * initial lookup and collision probing.
+ */
+static inline uint64_t hashmap_hash_next(uint64_t *state) {
+  uint64_t z = (*state += 0x9e3779b97f4a7c15ULL);
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  return z ^ (z >> 31);
+}
+
+/**
  * @brief Looks for the given key and retuns a pointer to the corresponding
  * element.
  *
@@ -150,11 +164,10 @@ hashmap_chunk_t *hashmap_get_chunk(hashmap_t *m) {
  *
  * If the hashmap is full, NULL is returned.
  *
- * We use `rand_r` as a hashing function. The key is first hashed to obtain an
- * initial global position. If there is a collision, the hashing function is
- * re-applied to the key to obtain a new offset *within the same bucket*. This
- * is repeated for at most HASHMAP_MAX_CHAIN_LENGTH steps, at which point
- * insertion fails.
+ * We use SplitMix64 as a hashing function. The key is first hashed to obtain
+ * an initial global position. If there is a collision, the hashing function is
+ * re-applied to obtain a new offset *within the same bucket*. This is repeated
+ * for at most HASHMAP_MAX_CHAIN_LENGTH steps, at which point insertion fails.
  */
 hashmap_element_t *hashmap_find(hashmap_t *m, hashmap_key_t key, int create_new,
                                 int *chain_length, int *created_new_element) {
@@ -167,11 +180,11 @@ hashmap_element_t *hashmap_find(hashmap_t *m, hashmap_key_t key, int create_new,
     return NULL;
   }
 
-  /* We will use rand_r as our hash function. */
-  unsigned int curr = (unsigned int)key;
+  /* Use a full 64-bit SplitMix64 state as our hash function. */
+  uint64_t curr = (uint64_t)key;
 
-  /* Get offsets to the entry, its chunk, it's mask, etc. */
-  const size_t offset = rand_r(&curr) % m->table_size;
+  /* Get offsets to the entry, its chunk, its mask, etc. */
+  const size_t offset = hashmap_hash_next(&curr) % m->table_size;
   const size_t chunk_offset = offset / HASHMAP_ELEMENTS_PER_CHUNK;
   size_t offset_in_chunk = offset - chunk_offset * HASHMAP_ELEMENTS_PER_CHUNK;
 
@@ -239,7 +252,7 @@ hashmap_element_t *hashmap_find(hashmap_t *m, hashmap_key_t key, int create_new,
     /* None of the above, so this is a collision. Re-hash, but within the same
        chunk. I guess this is Hopscotch Hashing? */
     else {
-      offset_in_chunk = rand_r(&curr) % HASHMAP_ELEMENTS_PER_CHUNK;
+      offset_in_chunk = hashmap_hash_next(&curr) % HASHMAP_ELEMENTS_PER_CHUNK;
     }
   }
 
@@ -322,9 +335,11 @@ void hashmap_grow(hashmap_t *m, size_t new_size) {
                        "hashmap_strays",
                        sizeof(hashmap_element_t) * strays_size)) == NULL)
                 error("Failed to (re)allocate strays buffer.");
-              memcpy(temp_buff, strays,
-                     sizeof(hashmap_element_t) * strays_count);
-              swift_free("hashmap_strays", strays);
+              if (strays_count > 0) {
+                memcpy(temp_buff, strays,
+                       sizeof(hashmap_element_t) * strays_count);
+              }
+              if (strays != NULL) swift_free("hashmap_strays", strays);
               strays = temp_buff;
             }
             strays[strays_count++] = *element;

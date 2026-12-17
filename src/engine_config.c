@@ -1044,7 +1044,7 @@ void engine_config(int restart, int fof, struct engine *e,
       e->runners[k].cpuid = cpuid[coreid];
 
       if (nr_queues < e->nr_threads)
-        e->runners[k].qid = cpuid[coreid] * nr_queues / nr_affinity_cores;
+        e->runners[k].qid = coreid * nr_queues / nr_affinity_cores;
       else
         e->runners[k].qid = k;
 

@@ -481,9 +481,9 @@ void ACCUMULATE_SIZES_MAPPER(spart);
 
 /* qsort support. */
 static int ptrcmp(const void *p1, const void *p2) {
-  const double *v1 = *(const double **)p1;
-  const double *v2 = *(const double **)p2;
-  return (*v1) - (*v2);
+  const double *v1 = *(const double *const *)p1;
+  const double *v2 = *(const double *const *)p2;
+  return (*v1 > *v2) - (*v1 < *v2);
 }
 
 /**

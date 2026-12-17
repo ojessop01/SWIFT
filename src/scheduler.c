@@ -26,6 +26,7 @@
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,7 +71,11 @@ void scheduler_clear_active(struct scheduler *s) { s->active_count = 0; }
  */
 static void scheduler_extend_unlocks(struct scheduler *s) {
   /* Allocate the new buffer. */
-  const int size_unlocks_new = s->size_unlocks * 2;
+  const size_t size_unlocks_old =
+      __atomic_load_n(&s->size_unlocks, __ATOMIC_ACQUIRE);
+  if (size_unlocks_old > SIZE_MAX / 2)
+    error("Unlocks buffer size overflow (%zu).", size_unlocks_old);
+  const size_t size_unlocks_new = size_unlocks_old * 2;
   struct task **unlocks_new = (struct task **)swift_malloc(
       "unlocks", sizeof(struct task *) * size_unlocks_new);
   int *unlock_ind_new =
@@ -79,20 +84,23 @@ static void scheduler_extend_unlocks(struct scheduler *s) {
     error("Failed to re-allocate unlocks.");
 
   /* Wait for all writes to the old buffer to complete. */
-  while (s->completed_unlock_writes < s->size_unlocks) {
+  while (__atomic_load_n(&s->completed_unlock_writes, __ATOMIC_ACQUIRE) <
+         size_unlocks_old) {
     cpu_relax();
   }
 
   /* Copy the buffers. */
-  memcpy(unlocks_new, s->unlocks, sizeof(struct task *) * s->size_unlocks);
-  memcpy(unlock_ind_new, s->unlock_ind, sizeof(int) * s->size_unlocks);
-  swift_free("unlocks", s->unlocks);
-  swift_free("unlock_ind", s->unlock_ind);
-  s->unlocks = unlocks_new;
-  s->unlock_ind = unlock_ind_new;
+  struct task **unlocks_old = __atomic_load_n(&s->unlocks, __ATOMIC_RELAXED);
+  int *unlock_ind_old = __atomic_load_n(&s->unlock_ind, __ATOMIC_RELAXED);
+  memcpy(unlocks_new, unlocks_old, sizeof(struct task *) * size_unlocks_old);
+  memcpy(unlock_ind_new, unlock_ind_old, sizeof(int) * size_unlocks_old);
+  swift_free("unlocks", unlocks_old);
+  swift_free("unlock_ind", unlock_ind_old);
+  __atomic_store_n(&s->unlocks, unlocks_new, __ATOMIC_RELEASE);
+  __atomic_store_n(&s->unlock_ind, unlock_ind_new, __ATOMIC_RELEASE);
 
   /* Publish the new buffer size. */
-  s->size_unlocks = size_unlocks_new;
+  __atomic_store_n(&s->size_unlocks, size_unlocks_new, __ATOMIC_RELEASE);
 }
 
 /**
@@ -111,29 +119,32 @@ void scheduler_addunlock(struct scheduler *s, struct task *ta,
 #endif
 
   /* Get an index at which to store this unlock. */
-  const int ind = atomic_inc(&s->nr_unlocks);
+  const size_t ind = __atomic_fetch_add(&s->nr_unlocks, 1, __ATOMIC_RELAXED);
 
-  /* Does the buffer need to be grown? */
-  if (ind == s->size_unlocks) scheduler_extend_unlocks(s);
+  /* Wait for space to become available, extending if we are the boundary
+   * thread. */
+  size_t size_unlocks = __atomic_load_n(&s->size_unlocks, __ATOMIC_ACQUIRE);
 
 #ifdef SWIFT_DEBUG_CHECKS
-  if (ind > s->size_unlocks * 2)
-    message("unlocks guard enabled: %d / %d", ind, s->size_unlocks);
+  if (ind > size_unlocks * 2)
+    message("unlocks guard enabled: %zu / %zu", ind, size_unlocks);
 #endif
 
-  /* Wait for there to actually be space at my index. */
-  while (ind > s->size_unlocks) {
-    cpu_relax();
+  while (ind >= size_unlocks) {
+    if (ind == size_unlocks) {
+      scheduler_extend_unlocks(s);
+    } else {
+      cpu_relax();
+    }
+    size_unlocks = __atomic_load_n(&s->size_unlocks, __ATOMIC_ACQUIRE);
   }
 
-  /* Guard against case when more than (old) s->size_unlocks unlocks
-   * are now pending. */
-  if (ind == s->size_unlocks) scheduler_extend_unlocks(s);
-
   /* Write the unlock to the scheduler. */
-  s->unlocks[ind] = tb;
-  s->unlock_ind[ind] = ta - s->tasks;
-  atomic_inc(&s->completed_unlock_writes);
+  struct task **unlocks = __atomic_load_n(&s->unlocks, __ATOMIC_RELAXED);
+  int *unlock_ind = __atomic_load_n(&s->unlock_ind, __ATOMIC_RELAXED);
+  unlocks[ind] = tb;
+  unlock_ind[ind] = ta - s->tasks;
+  __atomic_fetch_add(&s->completed_unlock_writes, 1, __ATOMIC_RELEASE);
 }
 
 /**
@@ -211,7 +222,7 @@ struct task *scheduler_addtask(struct scheduler *s, enum task_types type,
 struct unlock_extra_data {
   struct scheduler *s;
   int *counts;
-  int *offsets;
+  size_t *offsets;
   struct task **unlocks;
   struct task **scheduler_unlocks;
 };
@@ -261,7 +272,7 @@ void scheduler_set_unlock_sorts_mapper(void *map_data, int num_elements,
   struct unlock_extra_data *data = (struct unlock_extra_data *)extra_data;
   const struct scheduler *s = data->s;
   struct task **unlocks = data->unlocks;
-  int *volatile offsets = data->offsets;
+  size_t *volatile offsets = data->offsets;
   int *unlock_ind = (int *)map_data;
   const size_t delta = unlock_ind - s->unlock_ind;
 
@@ -296,9 +307,10 @@ void scheduler_set_unlocks(struct scheduler *s, struct threadpool *tp) {
                  &extra_data);
 
   /* Compute the offset for each unlock block. */
-  int *offsets;
-  if ((offsets = (int *)swift_malloc("offsets",
-                                     sizeof(int) * (s->nr_tasks + 1))) == NULL)
+  size_t *offsets;
+  if ((offsets = (size_t *)swift_malloc("offsets",
+                                        sizeof(size_t) * (s->nr_tasks + 1))) ==
+      NULL)
     error("Failed to allocate temporary offsets array.");
   offsets[0] = 0;
   for (int k = 0; k < s->nr_tasks; k++) {
@@ -306,7 +318,8 @@ void scheduler_set_unlocks(struct scheduler *s, struct threadpool *tp) {
 
 #ifdef SWIFT_DEBUG_CHECKS
     /* Check that we are not overflowing */
-    if (offsets[k + 1] < 0) error("Task unlock offset array overflowing");
+    if (offsets[k + 1] < offsets[k])
+      error("Task unlock offset array overflowing");
 #endif
   }
 
@@ -945,7 +958,9 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
         owner = &t->ci->super->owner;
         if ((qid < 0) ||
             ((t->cj->super->owner > -1) &&
-             (s->queues[qid].count > s->queues[t->cj->super->owner].count))) {
+             (__atomic_load_n(&s->queues[qid].count, __ATOMIC_RELAXED) >
+              __atomic_load_n(&s->queues[t->cj->super->owner].count,
+                              __ATOMIC_RELAXED)))) {
           qid = t->cj->super->owner;
           owner = &t->cj->super->owner;
         }
@@ -961,24 +976,36 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
         if (t->subtype == task_subtype_tend) {
 
           count = size = t->ci->mpi.pcell_size * sizeof(struct pcell_step);
-          buff = t->buff = malloc(count);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
+          if (count > 0) {
+            buff = t->buff = malloc(count);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else if (t->subtype == task_subtype_part_swallow) {
 
           count = size =
               t->ci->hydro.count * sizeof(struct black_holes_part_data);
-          buff = t->buff = malloc(count);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
+          if (count > 0) {
+            buff = t->buff = malloc(count);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else if (t->subtype == task_subtype_bpart_merger) {
           count = size =
               sizeof(struct black_holes_bpart_data) * t->ci->black_holes.count;
-          buff = t->buff = malloc(count);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
+          if (count > 0) {
+            buff = t->buff = malloc(count);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else if (t->subtype == task_subtype_xv ||
                    t->subtype == task_subtype_rho ||
@@ -995,8 +1022,13 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
         } else if (t->subtype == task_subtype_limiter) {
 
           size = count = t->ci->hydro.count * sizeof(timebin_t);
-          if (posix_memalign((void **)&buff, SWIFT_CACHE_ALIGNMENT, count) != 0)
-            error("Error allocating timebin recv buffer");
+          if (count > 0) {
+            if (posix_memalign((void **)&buff, SWIFT_CACHE_ALIGNMENT, count) !=
+                0)
+              error("Error allocating timebin recv buffer");
+          } else {
+            buff = NULL;
+          }
           type = MPI_BYTE;
           t->buff = buff;
           task_get_unique_dependent(t)->buff = buff;
@@ -1034,23 +1066,41 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
         } else if (t->subtype == task_subtype_sf_counts) {
 
           count = size = t->ci->mpi.pcell_size * sizeof(struct pcell_sf_stars);
-          buff = t->buff = malloc(count);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
+          if (count > 0) {
+            buff = t->buff = malloc(count);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else if (t->subtype == task_subtype_grav_counts) {
 
           count = size = t->ci->mpi.pcell_size * sizeof(struct pcell_sf_grav);
-          buff = t->buff = malloc(count);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
+          if (count > 0) {
+            buff = t->buff = malloc(count);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else {
           error("Unknown communication sub-type");
         }
 
-        err = MPI_Irecv(buff, count, type, t->ci->nodeID, t->flags,
+#if defined(MPI_VERSION) && MPI_VERSION >= 4
+        err = MPI_Irecv_c(buff, (MPI_Count)count, type, t->ci->nodeID, t->flags,
+                          subtaskMPI_comms[t->subtype], &t->req);
+#else
+        if (count > (size_t)INT_MAX)
+          error(
+              "MPI irecv count (%zu) exceeds INT_MAX for subtype %s "
+              "(buffer size %zu bytes).",
+              count, subtaskID_names[t->subtype], size);
+        err = MPI_Irecv(buff, (int)count, type, t->ci->nodeID, t->flags,
                         subtaskMPI_comms[t->subtype], &t->req);
+#endif
 
         if (err != MPI_SUCCESS) {
           mpi_error(err, "Failed to emit irecv for particle data.");
@@ -1077,29 +1127,42 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
         if (t->subtype == task_subtype_tend) {
 
           size = count = t->ci->mpi.pcell_size * sizeof(struct pcell_step);
-          buff = t->buff = malloc(size);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
-          cell_pack_end_step(t->ci, (struct pcell_step *)buff);
+          if (size > 0) {
+            buff = t->buff = malloc(size);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+            cell_pack_end_step(t->ci, (struct pcell_step *)buff);
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else if (t->subtype == task_subtype_part_swallow) {
 
           size = count =
               t->ci->hydro.count * sizeof(struct black_holes_part_data);
-          buff = t->buff = malloc(size);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
-          cell_pack_part_swallow(t->ci, (struct black_holes_part_data *)buff);
+          if (size > 0) {
+            buff = t->buff = malloc(size);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+            cell_pack_part_swallow(t->ci,
+                                   (struct black_holes_part_data *)buff);
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else if (t->subtype == task_subtype_bpart_merger) {
 
           size = count =
               sizeof(struct black_holes_bpart_data) * t->ci->black_holes.count;
-          buff = t->buff = malloc(size);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
-          cell_pack_bpart_swallow(t->ci,
-                                  (struct black_holes_bpart_data *)t->buff);
+          if (size > 0) {
+            buff = t->buff = malloc(size);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+            cell_pack_bpart_swallow(t->ci,
+                                    (struct black_holes_bpart_data *)t->buff);
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else if (t->subtype == task_subtype_xv ||
                    t->subtype == task_subtype_rho ||
@@ -1152,30 +1215,53 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
         } else if (t->subtype == task_subtype_sf_counts) {
 
           size = count = t->ci->mpi.pcell_size * sizeof(struct pcell_sf_stars);
-          buff = t->buff = malloc(size);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
-          cell_pack_sf_counts(t->ci, (struct pcell_sf_stars *)t->buff);
+          if (size > 0) {
+            buff = t->buff = malloc(size);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+            cell_pack_sf_counts(t->ci, (struct pcell_sf_stars *)t->buff);
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else if (t->subtype == task_subtype_grav_counts) {
 
           size = count = t->ci->mpi.pcell_size * sizeof(struct pcell_sf_grav);
-          buff = t->buff = malloc(size);
-          if (buff == NULL)
-            error("Failed to allocate an MPI communication buffer.");
-          cell_pack_grav_counts(t->ci, (struct pcell_sf_grav *)t->buff);
+          if (size > 0) {
+            buff = t->buff = malloc(size);
+            if (buff == NULL)
+              error("Failed to allocate an MPI communication buffer.");
+            cell_pack_grav_counts(t->ci, (struct pcell_sf_grav *)t->buff);
+          } else {
+            buff = t->buff = NULL;
+          }
 
         } else {
           error("Unknown communication sub-type");
         }
 
+#if defined(MPI_VERSION) && MPI_VERSION >= 4
         if (size > s->mpi_message_limit) {
-          err = MPI_Isend(buff, count, type, t->cj->nodeID, t->flags,
+          err = MPI_Isend_c(buff, (MPI_Count)count, type, t->cj->nodeID,
+                            t->flags, subtaskMPI_comms[t->subtype], &t->req);
+        } else {
+          err = MPI_Issend_c(buff, (MPI_Count)count, type, t->cj->nodeID,
+                             t->flags, subtaskMPI_comms[t->subtype], &t->req);
+        }
+#else
+        if (count > (size_t)INT_MAX)
+          error(
+              "MPI isend count (%zu) exceeds INT_MAX for subtype %s "
+              "(buffer size %zu bytes).",
+              count, subtaskID_names[t->subtype], size);
+        if (size > s->mpi_message_limit) {
+          err = MPI_Isend(buff, (int)count, type, t->cj->nodeID, t->flags,
                           subtaskMPI_comms[t->subtype], &t->req);
         } else {
-          err = MPI_Issend(buff, count, type, t->cj->nodeID, t->flags,
+          err = MPI_Issend(buff, (int)count, type, t->cj->nodeID, t->flags,
                            subtaskMPI_comms[t->subtype], &t->req);
         }
+#endif
 
         if (err != MPI_SUCCESS) {
           mpi_error(err, "Failed to emit isend for particle data.");
@@ -1385,12 +1471,16 @@ struct task *scheduler_gettask(struct scheduler *s, int qid,
   if (qid >= nr_queues || qid < 0) error("Bad queue ID.");
 
   /* Loop as long as there are tasks... */
-  while (s->waiting > 0 && res == NULL) {
+  while (__atomic_load_n(&s->waiting, __ATOMIC_ACQUIRE) > 0 && res == NULL) {
     /* Try more than once before sleeping. */
-    for (int tries = 0; res == NULL && s->waiting && tries < scheduler_maxtries;
+    for (int tries = 0;
+         res == NULL && __atomic_load_n(&s->waiting, __ATOMIC_ACQUIRE) > 0 &&
+         tries < scheduler_maxtries;
          tries++) {
       /* Try to get a task from the suggested queue. */
-      if (s->queues[qid].count > 0 || s->queues[qid].count_incoming > 0) {
+      if (__atomic_load_n(&s->queues[qid].count_incoming, __ATOMIC_ACQUIRE) >
+              0 ||
+          __atomic_load_n(&s->queues[qid].count, __ATOMIC_ACQUIRE) > 0) {
         TIMER_TIC
         res = queue_gettask(&s->queues[qid], prev, 0);
         TIMER_TOC(timer_qget);
@@ -1401,7 +1491,9 @@ struct task *scheduler_gettask(struct scheduler *s, int qid,
       if (s->flags & scheduler_flag_steal) {
         int count = 0, qids[nr_queues];
         for (int k = 0; k < nr_queues; k++)
-          if (s->queues[k].count > 0 || s->queues[k].count_incoming > 0) {
+          if (__atomic_load_n(&s->queues[k].count_incoming, __ATOMIC_ACQUIRE) >
+                  0 ||
+              __atomic_load_n(&s->queues[k].count, __ATOMIC_ACQUIRE) > 0) {
             qids[count++] = k;
           }
         for (int k = 0; k < scheduler_maxsteal && count > 0; k++) {
@@ -1428,7 +1520,7 @@ struct task *scheduler_gettask(struct scheduler *s, int qid,
     {
       pthread_mutex_lock(&s->sleep_mutex);
       res = queue_gettask(&s->queues[qid], prev, 1);
-      if (res == NULL && s->waiting > 0) {
+      if (res == NULL && __atomic_load_n(&s->waiting, __ATOMIC_ACQUIRE) > 0) {
         pthread_cond_wait(&s->sleep_cond, &s->sleep_mutex);
       }
       pthread_mutex_unlock(&s->sleep_mutex);

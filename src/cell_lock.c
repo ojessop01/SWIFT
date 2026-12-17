@@ -219,23 +219,14 @@ int cell_slocktree(struct cell *c, const int split_task) {
   TIMER_TIC;
 
   /* First of all, try to lock this cell. */
-  if (c->stars.hold || lock_trylock(&c->stars.lock) != 0) {
+  if (__atomic_load_n(&c->stars.hold, __ATOMIC_ACQUIRE) ||
+      lock_trylock(&c->stars.lock) != 0) {
     TIMER_TOC(timer_locktree);
     return 1;
   }
 
   /* Did somebody hold this cell in the meantime? */
-  if (c->stars.hold) {
-    /* Unlock this cell. */
-    if (lock_unlock(&c->stars.lock) != 0) error("Failed to unlock cell.");
-
-    /* Admit defeat. */
-    TIMER_TOC(timer_locktree);
-    return 1;
-  }
-
-  /* Same for the split task hold */
-  if (!split_task && c->stars.split_task_hold) {
+  if (__atomic_load_n(&c->stars.hold, __ATOMIC_ACQUIRE)) {
     /* Unlock this cell. */
     if (lock_unlock(&c->stars.lock) != 0) error("Failed to unlock cell.");
 
@@ -253,7 +244,7 @@ int cell_slocktree(struct cell *c, const int split_task) {
   } else {
 
     /* We need the whole cell, check if we are working on part of it. */
-    if (c->stars.split_task_hold) {
+    if (__atomic_load_n(&c->stars.split_task_hold, __ATOMIC_ACQUIRE)) {
 
       /* Unlock this cell. */
       if (lock_unlock(&c->stars.lock) != 0) error("Failed to unlock cell.");
@@ -271,10 +262,21 @@ int cell_slocktree(struct cell *c, const int split_task) {
     /* First check if we have a split task "locking" the cell.
      * (This only affects pair tasks, since we cannot be running a self on
      * a different level in the tree). */
-    if (!split_task && finger->stars.split_task_hold) break;
+    if (!split_task &&
+        __atomic_load_n(&finger->stars.split_task_hold, __ATOMIC_ACQUIRE))
+      break;
 
     /* Lock this cell. */
     if (lock_trylock(&finger->stars.lock) != 0) break;
+
+    /* Re-check after acquiring the lock to close the TOCTOU window with a
+     * concurrent split task incrementing split_task_hold. */
+    if (!split_task &&
+        __atomic_load_n(&finger->stars.split_task_hold, __ATOMIC_ACQUIRE)) {
+      if (lock_unlock(&finger->stars.lock) != 0)
+        error("Failed to unlock cell.");
+      break;
+    }
 
     if (split_task) {
       /* Increment the split task hold */

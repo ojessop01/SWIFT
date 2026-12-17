@@ -706,11 +706,13 @@ static int check_complete(struct space *s, int verbose, int nregions) {
   int failed = 0;
   for (int i = 0; i < nregions; i++) present[i] = 0;
   for (int i = 0; i < s->nr_cells; i++) {
-    if (s->cells_top[i].nodeID <= nregions)
+    if (s->cells_top[i].nodeID >= 0 && s->cells_top[i].nodeID < nregions)
       present[s->cells_top[i].nodeID]++;
-    else
+    else {
+      failed = 1;
       message("Bad nodeID: s->cells_top[%d].nodeID = %d", i,
               s->cells_top[i].nodeID);
+    }
   }
   for (int i = 0; i < nregions; i++) {
     if (!present[i]) {

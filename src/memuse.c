@@ -48,6 +48,7 @@
 #include "engine.h"
 #include "error.h"
 #include "memuse_rnodes.h"
+#include "swift_intrinsics.h"
 
 #ifdef SWIFT_MEMUSE_REPORTS
 
@@ -126,15 +127,18 @@ static void memuse_log_reallocate(size_t ind) {
   if (ind == 0) {
 
     /* Need to perform initialization. Be generous. */
-    if ((memuse_log = (struct memuse_log_entry *)malloc(
+    struct memuse_log_entry *new_log;
+    if ((new_log = (struct memuse_log_entry *)malloc(
              sizeof(struct memuse_log_entry) * MEMUSE_INITLOG)) == NULL)
       error("Failed to allocate memuse log.");
 
     /* Initialize the lock, we need it next time. */
     lock_init(&realloc_lock);
 
-    /* Last action. */
-    memuse_log_size = MEMUSE_INITLOG;
+    /* Publish the initial buffer and size with release semantics. */
+    __atomic_store_n(&memuse_log, new_log, __ATOMIC_RELEASE);
+    __atomic_store_n(&memuse_log_size, (size_t)MEMUSE_INITLOG,
+                     __ATOMIC_RELEASE);
 
   } else {
 
@@ -142,28 +146,30 @@ static void memuse_log_reallocate(size_t ind) {
      * memory, otherwise we could free the memory while the dump is underway. */
     if (lock_lock(&realloc_lock) == 0) {
 
+      const size_t old_size =
+          __atomic_load_n(&memuse_log_size, __ATOMIC_ACQUIRE);
+      const size_t new_size = old_size + MEMUSE_INITLOG;
       struct memuse_log_entry *new_log;
       if ((new_log = (struct memuse_log_entry *)malloc(
-               sizeof(struct memuse_log_entry) *
-               (memuse_log_size + MEMUSE_INITLOG))) == NULL)
+               sizeof(struct memuse_log_entry) * new_size)) == NULL)
         error("Failed to re-allocate memuse log.");
 
       /* Wait for all writes to the old buffer to complete. */
-      while (memuse_log_done < memuse_log_size) {
-        /* Nothing to do here */
+      while (__atomic_load_n(&memuse_log_done, __ATOMIC_ACQUIRE) < old_size) {
+        cpu_relax();
       }
 
       /* Copy to new buffer. */
-      memcpy(new_log, memuse_log,
-             sizeof(struct memuse_log_entry) * memuse_log_size);
+      struct memuse_log_entry *old_log =
+          __atomic_load_n(&memuse_log, __ATOMIC_RELAXED);
+      memcpy(new_log, old_log, sizeof(struct memuse_log_entry) * old_size);
 
       /* And carefully flip. */
-      struct memuse_log_entry *tmp = memuse_log;
-      memuse_log = new_log;
-      free(tmp);
+      __atomic_store_n(&memuse_log, new_log, __ATOMIC_RELEASE);
+      free(old_log);
 
       /* Last action, releases waiting threads. */
-      atomic_add(&memuse_log_size, MEMUSE_INITLOG);
+      __atomic_store_n(&memuse_log_size, new_size, __ATOMIC_RELEASE);
 
       /* OK to dump now. */
       if (lock_unlock(&realloc_lock) != 0)
@@ -184,30 +190,31 @@ static void memuse_log_reallocate(size_t ind) {
 void memuse_log_allocation(const char *label, void *ptr, int allocated,
                            size_t size) {
 
-  size_t ind = atomic_inc(&memuse_log_count);
+  size_t ind = __atomic_fetch_add(&memuse_log_count, 1, __ATOMIC_RELAXED);
 
-  /* If we are at the current size we need more space. */
-  if (ind == memuse_log_size) memuse_log_reallocate(ind);
-
-  /* Other threads wait for space. */
-  while (ind > memuse_log_size) {
-    /* Nothing to do here. */
+  /* Wait for space, reallocating if we are at the current boundary. */
+  size_t log_size = __atomic_load_n(&memuse_log_size, __ATOMIC_ACQUIRE);
+  while (ind >= log_size) {
+    if (ind == log_size) {
+      memuse_log_reallocate(ind);
+    } else {
+      cpu_relax();
+    }
+    log_size = __atomic_load_n(&memuse_log_size, __ATOMIC_ACQUIRE);
   }
 
-  /* Guard against case when we have already overran the available new
-   * space. */
-  if (ind == memuse_log_size) memuse_log_reallocate(ind);
-
   /* Record the log. */
-  memuse_log[ind].step = engine_current_step;
-  memuse_log[ind].allocated = allocated;
-  memuse_log[ind].size = size;
-  memuse_log[ind].ptr = ptr;
-  strncpy(memuse_log[ind].label, label, MEMUSE_MAXLABLEN);
-  memuse_log[ind].label[MEMUSE_MAXLABLEN] = '\0';
-  memuse_log[ind].dtic = getticks() - clocks_start_ticks;
-  memuse_log[ind].active = 1;
-  atomic_inc(&memuse_log_done);
+  struct memuse_log_entry *log =
+      __atomic_load_n(&memuse_log, __ATOMIC_RELAXED);
+  log[ind].step = engine_current_step;
+  log[ind].allocated = allocated;
+  log[ind].size = size;
+  log[ind].ptr = ptr;
+  strncpy(log[ind].label, label, MEMUSE_MAXLABLEN);
+  log[ind].label[MEMUSE_MAXLABLEN] = '\0';
+  log[ind].dtic = getticks() - clocks_start_ticks;
+  log[ind].active = 1;
+  __atomic_fetch_add(&memuse_log_done, 1, __ATOMIC_RELEASE);
 }
 
 /**
@@ -218,7 +225,8 @@ void memuse_log_allocation(const char *label, void *ptr, int allocated,
 void memuse_log_dump(const char *filename) {
 
   /* Skip if nothing allocated this step. */
-  if (memuse_log_count == memuse_old_count) return;
+  if (__atomic_load_n(&memuse_log_count, __ATOMIC_ACQUIRE) == memuse_old_count)
+    return;
 
   // ticks tic = getticks();
 
@@ -226,6 +234,10 @@ void memuse_log_dump(const char *filename) {
   if (memuse_rnode_root_init) {
     memuse_rnode_root =
         (struct memuse_rnode *)calloc(1, sizeof(struct memuse_rnode));
+    if (memuse_rnode_root == NULL) {
+      message("Failed to allocate memuse radix tree root, logs not dumped.");
+      return;
+    }
     memuse_rnode_root->value = -1;
     memuse_rnode_root_init = 0;
   }
@@ -236,7 +248,7 @@ void memuse_log_dump(const char *filename) {
     /* Stop any new logs from being processed while we are dumping.
      * Remember to not abort with error() in this section, that is recursive
      * with the exit handler. */
-    size_t log_count = memuse_log_count;
+    size_t log_count = __atomic_load_n(&memuse_log_count, __ATOMIC_ACQUIRE);
     size_t old_count = memuse_old_count;
 
     /* Open the output file. */
@@ -244,6 +256,8 @@ void memuse_log_dump(const char *filename) {
     if ((fd = fopen(filename, "w")) == NULL) {
       message("Failed to create memuse log file '%s', logs not dumped.",
               filename);
+      if (lock_unlock(&realloc_lock) != 0)
+        message("Failed to unlock memuse reallocation lock");
       return;
     }
 
@@ -332,12 +346,23 @@ void memuse_log_dump(const char *filename) {
      * labels. */
     struct memuse_rnode *activernodes =
         (struct memuse_rnode *)calloc(1, sizeof(struct memuse_rnode));
-    activernodes->value = -1;
-    size_t newcount = 0;
     struct memuse_rnode *labelledrnodes =
         (struct memuse_rnode *)calloc(1, sizeof(struct memuse_rnode));
-    labelledrnodes->value = -1;
     size_t *lindices = (size_t *)calloc(log_count, sizeof(size_t));
+    if (activernodes == NULL || labelledrnodes == NULL || lindices == NULL) {
+      message(
+          "Failed to allocate temporary memuse structures, logs incomplete.");
+      free(activernodes);
+      free(labelledrnodes);
+      free(lindices);
+      fclose(fd);
+      if (lock_unlock(&realloc_lock) != 0)
+        message("Failed to unlock memuse reallocation lock");
+      return;
+    }
+    activernodes->value = -1;
+    size_t newcount = 0;
+    labelledrnodes->value = -1;
     size_t lcount = 0;
     for (size_t k = 0; k < log_count; k++) {
 
@@ -354,34 +379,47 @@ void memuse_log_dump(const char *filename) {
           /* New, so create an instance to keep the count. */
           item = (struct memuse_labelled_item *)calloc(
               1, sizeof(struct memuse_labelled_item));
-          item->sum = 0;
-          item->count = 0;
-          memuse_rnode_insert_child(labelledrnodes, 0,
-                                    (uint8_t *)memuse_log[k].label,
-                                    strlen(memuse_log[k].label), (int64_t)item);
+          if (item != NULL) {
+            item->sum = 0;
+            item->count = 0;
+            memuse_rnode_insert_child(labelledrnodes, 0,
+                                      (uint8_t *)memuse_log[k].label,
+                                      strlen(memuse_log[k].label),
+                                      (int64_t)item);
 
-          /* Keep for indexing next time. */
-          lindices[lcount] = newcount;
-          lcount++;
+            /* Keep for indexing next time. */
+            lindices[lcount] = newcount;
+            lcount++;
+          } else {
+            message("Failed to allocate memuse labelled item for '%s'.",
+                    memuse_log[k].label);
+          }
         } else {
           item = (struct memuse_labelled_item *)labelchild->value;
         }
 
         /* And increment sum. */
-        item->sum += memuse_log[k].size;
-        item->count++;
+        if (item != NULL) {
+          item->sum += memuse_log[k].size;
+          item->count++;
+        }
 
         /* Keep index in new log entry tree. Move to head. */
-        memcpy(&memuse_log[newcount], &memuse_log[k],
-               sizeof(struct memuse_log_entry));
+        if (newcount != k) {
+          memcpy(&memuse_log[newcount], &memuse_log[k],
+                 sizeof(struct memuse_log_entry));
+        }
         memuse_rnode_insert_child(activernodes, 0, memuse_log[newcount].vptr,
                                   sizeof(uintptr_t), newcount);
         newcount++;
       }
     }
 
-    /* And move all active logs to a clean new tree for next time. */
-    memuse_log_count = newcount;
+    /* And move all active logs to a clean new tree for next time. Reset
+     * memuse_log_done alongside memuse_log_count so the reallocation wait
+     * guard remains accurate. */
+    __atomic_store_n(&memuse_log_count, newcount, __ATOMIC_RELEASE);
+    __atomic_store_n(&memuse_log_done, newcount, __ATOMIC_RELEASE);
     memuse_old_count = newcount;
     memuse_rnode_cleanup(memuse_rnode_root);
     free(memuse_rnode_root);

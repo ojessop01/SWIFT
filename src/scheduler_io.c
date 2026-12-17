@@ -249,11 +249,11 @@ static void task_dependency_sum(void *in_p, void *out_p, int *len,
           min(out[i].task_in_is_grav_super, in[i].task_in_is_grav_super);
 
       /* Get the task out level */
-      out[i].task_out_is_top[j] =
-          min(out[i].task_out_is_top[j], in[i].task_out_is_top[j]);
-      out[i].task_out_is_hydro_super[j] = min(out[i].task_out_is_hydro_super[j],
+      out[i].task_out_is_top[k] =
+          min(out[i].task_out_is_top[k], in[i].task_out_is_top[j]);
+      out[i].task_out_is_hydro_super[k] = min(out[i].task_out_is_hydro_super[k],
                                               in[i].task_out_is_hydro_super[j]);
-      out[i].task_out_is_grav_super[j] = min(out[i].task_out_is_grav_super[j],
+      out[i].task_out_is_grav_super[k] = min(out[i].task_out_is_grav_super[k],
                                              in[i].task_out_is_grav_super[j]);
     }
   }
@@ -294,7 +294,7 @@ void scheduler_write_dependencies(struct scheduler *s, int verbose, int step) {
   /* Special marker for tasks with no dependencies. */
   const int no_dependency = -3;
 
-  if (task_dep == NULL)
+  if (task_dep == NULL || task_exists == NULL || task_has_deps == NULL)
     error("Error allocating memory for task-dependency graph (table).");
 
   /* Reset counter */
@@ -516,6 +516,8 @@ void scheduler_write_dependencies(struct scheduler *s, int verbose, int step) {
     recv = (struct task_dependency *)malloc(nber_tasks *
                                             sizeof(struct task_dependency));
     recv_exists = (int *)malloc(nber_tasks * sizeof(int));
+    if (recv == NULL || recv_exists == NULL)
+      error("Error allocating memory for task-dependency graph (recv).");
 
     /* reset counter */
     for (int i = 0; i < nber_tasks; i++) {
@@ -547,8 +549,8 @@ void scheduler_write_dependencies(struct scheduler *s, int verbose, int step) {
 
   if (s->nodeID == 0) {
     /* Create file */
-    char filename[50];
-    sprintf(filename, "dependency_graph_%i.csv", step);
+    char filename[256];
+    snprintf(filename, sizeof(filename), "dependency_graph_%i.csv", step);
     FILE *f = fopen(filename, "w");
     if (f == NULL) error("Error opening dependency graph file.");
 
@@ -690,7 +692,7 @@ void scheduler_write_dependencies(struct scheduler *s, int verbose, int step) {
 #if defined(SWIFT_DEBUG_CHECKS)
   /* Check if we have the correct number of dependencies. */
   if (step == 0) {
-    int count_total = 0;
+    long long count_total = 0;
     for (int i = 0; i < nber_tasks; i++) {
       for (int j = 0; j < MAX_NUMBER_DEP; j++) {
         if (task_dep[i].number_link[j] != -1)
@@ -699,14 +701,14 @@ void scheduler_write_dependencies(struct scheduler *s, int verbose, int step) {
     }
 
     /* Get the number of unlocks from all the ranks */
-    int nr_unlocks = s->nr_unlocks;
+    long long nr_unlocks = (long long)s->nr_unlocks;
 #ifdef WITH_MPI
-    MPI_Allreduce(MPI_IN_PLACE, &nr_unlocks, 1, MPI_INT, MPI_SUM,
+    MPI_Allreduce(MPI_IN_PLACE, &nr_unlocks, 1, MPI_LONG_LONG, MPI_SUM,
                   MPI_COMM_WORLD);
 #endif
 
     if (s->nodeID == 0 && count_total != nr_unlocks) {
-      error("Not all the dependencies were found: %i != %i", count_total,
+      error("Not all the dependencies were found: %lld != %lld", count_total,
             nr_unlocks);
     }
   }
@@ -758,9 +760,10 @@ void scheduler_write_cell_dependencies(struct scheduler *s, int verbose,
 
   /* Keep track whether the requested cell is also involved in the
    * dependency */
-  int cell_involved[nber_tasks][MAX_NUMBER_DEP];
+  int (*cell_involved)[MAX_NUMBER_DEP] = (int (*)[MAX_NUMBER_DEP])malloc(
+      (size_t)nber_tasks * sizeof(*cell_involved));
 
-  if (task_dep == NULL)
+  if (task_dep == NULL || cell_involved == NULL)
     error("Error allocating memory for task-dependency graph (table).");
 
   /* Reset counter */
@@ -889,7 +892,7 @@ void scheduler_write_cell_dependencies(struct scheduler *s, int verbose,
             cur->task_out_is_grav_super[k] = 0;
           }
 
-          if (ci_b->cellID == cellID) cell_involved[ind][k]++;
+          if (ci_b != NULL && ci_b->cellID == cellID) cell_involved[ind][k]++;
           if (cj_b != NULL && cj_b->cellID == cellID) cell_involved[ind][k]++;
 
           break;
@@ -915,7 +918,7 @@ void scheduler_write_cell_dependencies(struct scheduler *s, int verbose,
             cur->task_out_is_grav_super[k] = 0;
           }
 
-          if (ci_b->cellID == cellID) cell_involved[ind][k]++;
+          if (ci_b != NULL && ci_b->cellID == cellID) cell_involved[ind][k]++;
           if (cj_b != NULL && cj_b->cellID == cellID) cell_involved[ind][k]++;
 
           break;
@@ -949,9 +952,10 @@ void scheduler_write_cell_dependencies(struct scheduler *s, int verbose,
     /* We have tasks involving the requested cell on this node */
 
     /* Create file */
-    char filename[50];
-    sprintf(filename, "dependency_graph_cell_%lld_step_%i_rank_%i.csv", cellID,
-            step, engine_rank);
+    char filename[256];
+    snprintf(filename, sizeof(filename),
+             "dependency_graph_cell_%lld_step_%i_rank_%i.csv", cellID, step,
+             engine_rank);
     FILE *f = fopen(filename, "w");
     if (f == NULL) error("Error opening dependency graph file.");
 
@@ -1033,6 +1037,7 @@ void scheduler_write_cell_dependencies(struct scheduler *s, int verbose,
 
   /* Clean up after yourself */
   free(task_dep);
+  free(cell_involved);
 
   if (verbose)
     message("Printing task graph took %.3f %s.",
@@ -1080,15 +1085,13 @@ void scheduler_write_task_level(const struct scheduler *s, int step) {
   }
 
   /* Generate filename */
-  char filename[200] = "task_level_\0";
+  char filename[200];
 #ifdef WITH_MPI
-  char rankstr[6];
-  sprintf(rankstr, "%04d_", s->nodeID);
-  strcat(filename, rankstr);
+  snprintf(filename, sizeof(filename), "task_level_%04d_%d.txt", s->nodeID,
+           step);
+#else
+  snprintf(filename, sizeof(filename), "task_level_%d.txt", step);
 #endif
-  char stepstr[100];
-  sprintf(stepstr, "%d.txt", step);
-  strcat(filename, stepstr);
 
   /* Open file */
   FILE *f = fopen(filename, "w");
@@ -1123,7 +1126,7 @@ void scheduler_write_task_level(const struct scheduler *s, int step) {
 void scheduler_dump_queues(struct engine *e) {
 
   struct scheduler *s = &e->sched;
-  char dumpfile[35];
+  char dumpfile[128];
 
 #ifdef WITH_MPI
   /* Open a file per rank and write the header. Use per rank to avoid MPI
