@@ -35,27 +35,27 @@ do_make dist
 do_make distclean
 
 echo "## Building from distribution tarball"
-mkdir build
-cd build
-tar zxvf ../*.tar.gz
-cd swift-*
+mkdir build || exit 1
+cd build || exit 1
+tar zxvf ../*.tar.gz || exit 1
+cd swift-* || exit 1
 do_configure --with-parmetis --disable-optimization
 do_make
 do_make check  VERBOSE=1
 do_make clean
-cd ../../
+cd ../../ || exit 1
 git clean -fdx
 
 echo "-----------------"
 echo "Out of tree build"
 echo "-----------------"
-./autogen.sh
-mkdir build
-cd build
-../configure --with-parmetis --disable-optimization
+./autogen.sh || exit 1
+mkdir build || exit 1
+cd build || exit 1
+../configure --with-parmetis --disable-optimization || exit 1
 do_make
 do_make check VERBOSE=1
 do_make clean
-cd ../
+cd ../ || exit 1
 git clean -fdx
-./autogen.sh
+./autogen.sh || exit 1

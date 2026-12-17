@@ -103,17 +103,17 @@ do_make check
 do_make clean
 
 echo "PRESSURE-ENERGY"
-./configure --with-parmetis --disable-vec --disable-optimization --with-hydro=pressure-energy
+do_configure --with-parmetis --disable-vec --disable-optimization --with-hydro=pressure-energy
 do_make
 do_make clean
 
 echo "PRESSURE-ENTROPY"
-./configure --with-parmetis --disable-vec --disable-optimization --with-hydro=pressure-entropy
+do_configure --with-parmetis --disable-vec --disable-optimization --with-hydro=pressure-entropy
 do_make
 do_make clean
 
 echo "PLANETARY PHYSICS"
-./configure --with-hydro=planetary --with-equation-of-state=planetary --enable-debugging-checks
+do_configure --with-hydro=planetary --with-equation-of-state=planetary --enable-debugging-checks
 do_make
 do_make clean
 

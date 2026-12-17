@@ -1428,7 +1428,7 @@ AC_ARG_WITH([lustreapi],
 
 if test "x$with_lustreapi" != "xno"; then
    if test "x$with_lustreapi" != "xyes" -a "x$with_lustreapi" != "x"; then
-      LUSTREAPI_LIBS="-L$with_lustreapi -llustreapi"
+      LUSTREAPI_LIBS="-L$with_lustreapi/lib64 -L$with_lustreapi/lib -llustreapi"
       LUSTREAPI_INCS="-I$with_lustreapi/include"
    else
       LUSTREAPI_LIBS="-llustreapi"
@@ -1441,6 +1441,7 @@ if test "x$with_lustreapi" != "xno"; then
       AC_DEFINE([HAVE_LUSTREAPI],1,[The lustre API library appears to be present.])
    else
       LUSTREAPI_LIBS=""
+      LUSTREAPI_INCS=""
    fi
 fi
 AC_SUBST([LUSTREAPI_LIBS])

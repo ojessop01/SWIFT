@@ -30,13 +30,15 @@
 #include <unistd.h>
 
 /* Local headers. */
-#include "csds/src/csds_logfile_writer.h"
+#include "csds/src/logfile_writer.h"
 #include "swift.h"
 
 void test_log_parts(struct csds_writer *log) {
   struct csds_logfile_writer *d = &log->logfile;
   struct engine e;
   struct cosmology cosmo;
+  bzero(&e, sizeof(struct engine));
+  bzero(&cosmo, sizeof(struct cosmology));
   e.cosmology = &cosmo;
   cosmo.a_factor_hydro_accel = 1;
   cosmo.a_factor_grav_accel = 1;
@@ -113,6 +115,11 @@ void test_log_parts(struct csds_writer *log) {
 void test_log_gparts(struct csds_writer *log) {
   struct csds_logfile_writer *d = &log->logfile;
   struct engine e;
+  struct cosmology cosmo;
+  bzero(&e, sizeof(struct engine));
+  bzero(&cosmo, sizeof(struct cosmology));
+  e.cosmology = &cosmo;
+  cosmo.a_factor_grav_accel = 1;
 
   /* Write several copies of a part to the logfile. */
   struct gpart p;
@@ -264,6 +271,9 @@ int main(int argc, char *argv[]) {
   struct csds_writer log;
   struct swift_params params;
   struct engine e;
+  bzero(&log, sizeof(struct csds_writer));
+  bzero(&params, sizeof(struct swift_params));
+  bzero(&e, sizeof(struct engine));
   e.policy = engine_policy_hydro | engine_policy_self_gravity;
 
   parser_read_file("csds.yml", &params);
@@ -278,13 +288,16 @@ int main(int argc, char *argv[]) {
   /* Test writing/reading timestamps. */
   test_log_timestamps(&log);
 
-  /* Be clean */
+  /* Record logfile name before freeing the writer. */
   char filename[256];
-  sprintf(filename, "%s.dump", log.base_name);
-  remove(filename);
+  snprintf(filename, sizeof(filename), "%s_%04i.dump", log.base_name,
+           engine_rank);
 
   /* Clean the csds. */
   csds_free(&log);
+
+  /* Be clean */
+  remove(filename);
 
   /* Return a happy number. */
   return 0;

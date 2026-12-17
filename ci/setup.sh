@@ -42,7 +42,7 @@ function do_make {
 #  Wrap ./configure calls so we can echo that line to the log.
 function do_configure {
     echo "## CONFIGURE: $*"
-    ./configure $* || exit 1
+    ./configure "$@" || exit 1
 }
 
 #  Run a command and only show the output if the command fails, so if a test
