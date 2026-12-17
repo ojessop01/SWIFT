@@ -252,7 +252,7 @@ INLINE static void stars_props_init(struct stars_props *sp,
   const double age_threshold_Myr = parser_get_opt_param_float(
       params, "Stars:timestep_age_threshold_Myr", FLT_MAX);
   const double age_threshold_unlimited_Myr = parser_get_opt_param_float(
-      params, "Stars:timestep_age_threshold_unlimited_Myr", 0.);
+      params, "Stars:timestep_age_threshold_unlimited_Myr", FLT_MAX);
 
   /* Check for consistency */
   if (age_threshold_unlimited_Myr != 0. && age_threshold_Myr != FLT_MAX) {
@@ -266,11 +266,19 @@ INLINE static void stars_props_init(struct stars_props *sp,
 
   /* Convert to internal units */
   const double Myr_internal_units = 1e6 * phys_const->const_year;
-  sp->max_time_step_young = max_time_step_young_Myr * Myr_internal_units;
-  sp->max_time_step_old = max_time_step_old_Myr * Myr_internal_units;
-  sp->age_threshold = age_threshold_Myr * Myr_internal_units;
+  sp->max_time_step_young = (max_time_step_young_Myr == FLT_MAX)
+                                ? FLT_MAX
+                                : max_time_step_young_Myr * Myr_internal_units;
+  sp->max_time_step_old = (max_time_step_old_Myr == FLT_MAX)
+                              ? FLT_MAX
+                              : max_time_step_old_Myr * Myr_internal_units;
+  sp->age_threshold = (age_threshold_Myr == FLT_MAX)
+                          ? FLT_MAX
+                          : age_threshold_Myr * Myr_internal_units;
   sp->age_threshold_unlimited =
-      age_threshold_unlimited_Myr * Myr_internal_units;
+      (age_threshold_unlimited_Myr == FLT_MAX)
+          ? FLT_MAX
+          : age_threshold_unlimited_Myr * Myr_internal_units;
 
   /* Do we want to overwrite the stars' birth properties? */
   sp->overwrite_birth_time =

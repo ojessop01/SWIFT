@@ -292,6 +292,8 @@ INLINE static void sink_props_init(
   if (sp->use_fixed_r_cut) {
     sp->cut_off_radius =
         parser_get_param_float(params, "GEARSink:cut_off_radius");
+  } else {
+    sp->cut_off_radius = 0.f;
   }
 
   sp->f_acc = parser_get_opt_param_float(params, "GEARSink:f_acc",

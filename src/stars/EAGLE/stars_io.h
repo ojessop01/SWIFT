@@ -314,7 +314,7 @@ INLINE static void stars_props_init(struct stars_props *sp,
   const double age_threshold_Myr = parser_get_opt_param_float(
       params, "Stars:timestep_age_threshold_Myr", FLT_MAX);
   const double age_threshold_unlimited_Myr = parser_get_opt_param_float(
-      params, "Stars:timestep_age_threshold_unlimited_Myr", 0.);
+      params, "Stars:timestep_age_threshold_unlimited_Myr", FLT_MAX);
 
   /* Check for consistency */
   if (age_threshold_unlimited_Myr != 0. && age_threshold_Myr != FLT_MAX) {
@@ -327,10 +327,19 @@ INLINE static void stars_props_init(struct stars_props *sp,
   }
 
   /* Convert to internal units */
-  sp->max_time_step_young = max_time_step_young_Myr * Myr / conv_fac;
-  sp->max_time_step_old = max_time_step_old_Myr * Myr / conv_fac;
-  sp->age_threshold = age_threshold_Myr * Myr / conv_fac;
-  sp->age_threshold_unlimited = age_threshold_unlimited_Myr * Myr / conv_fac;
+  sp->max_time_step_young = (max_time_step_young_Myr == FLT_MAX)
+                                ? FLT_MAX
+                                : max_time_step_young_Myr * Myr / conv_fac;
+  sp->max_time_step_old = (max_time_step_old_Myr == FLT_MAX)
+                              ? FLT_MAX
+                              : max_time_step_old_Myr * Myr / conv_fac;
+  sp->age_threshold = (age_threshold_Myr == FLT_MAX)
+                          ? FLT_MAX
+                          : age_threshold_Myr * Myr / conv_fac;
+  sp->age_threshold_unlimited =
+      (age_threshold_unlimited_Myr == FLT_MAX)
+          ? FLT_MAX
+          : age_threshold_unlimited_Myr * Myr / conv_fac;
 
   /* Read luminosity table filepath  */
   char base_dir_name[200];
@@ -358,9 +367,19 @@ INLINE static void stars_props_init(struct stars_props *sp,
       int j = 0, k = 0;
       while (fgets(buffer, sizeof(buffer), file) != NULL) {
         double z, age, L;
-        sscanf(buffer, "%le %le %le", &z, &age, &L);
+        if (sscanf(buffer, "%le %le %le", &z, &age, &L) != 3) continue;
+
+        if (j >= count_L) {
+          error("Luminosity table %s has more entries than expected (%d)",
+                fname, count_L);
+        }
 
         if (age == 0.) {
+          if (k >= count_Z) {
+            error(
+                "Luminosity table %s has more metallicities than expected (%d)",
+                fname, count_Z);
+          }
           sp->lum_tables_Z[i][k++] = log10(z);
         }
 
@@ -371,6 +390,13 @@ INLINE static void stars_props_init(struct stars_props *sp,
         sp->lum_tables_luminosities[i][j] = log10(L);
 
         ++j;
+      }
+
+      if (j != count_L || k != count_Z) {
+        error(
+            "Luminosity table %s has unexpected size (read %d entries and %d "
+            "metallicities, expected %d and %d)",
+            fname, j, k, count_L, count_Z);
       }
     } else {
       error("Unable to load luminosity table %s", fname);

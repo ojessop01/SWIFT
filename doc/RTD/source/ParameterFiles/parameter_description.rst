@@ -549,7 +549,7 @@ criterion):
 * Age transition from young to old in Mega-years:
   ``timestep_age_threshold_Myr`` (Default: FLT_MAX)
 * Age above which no time-step limit is applied in Mega-years:
-  ``timestep_age_threshold_unlimited_Myr`` (Default: 0)
+  ``timestep_age_threshold_unlimited_Myr`` (Default: FLT_MAX)
 
 Star particles with ages above the unlimited threshold only use the
 gravity condition. Star particles with ages below that limit use
