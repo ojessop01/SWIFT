@@ -53,35 +53,58 @@
 #ifdef HAVE_FFTW
 
 /**
- * @brief Interpolate values from a the mesh using CIC.
- *
- * @param mesh The mesh to read from.
- * @param i The index of the cell along x
- * @param j The index of the cell along y
- * @param k The index of the cell along z
- * @param tx First CIC coefficient along x
- * @param ty First CIC coefficient along y
- * @param tz First CIC coefficient along z
- * @param dx Second CIC coefficient along x
- * @param dy Second CIC coefficient along y
- * @param dz Second CIC coefficient along z
+ * @brief Shared data for parallel zeroing of a double array.
  */
-__attribute__((always_inline, const)) INLINE static double CIC_get(
-    double mesh[6][6][6], const int i, const int j, const int k,
-    const double tx, const double ty, const double tz, const double dx,
-    const double dy, const double dz) {
+struct mesh_zero_data {
+  double *array;
+  size_t count;
+  int nchunks;
+};
 
-  double temp;
-  temp = mesh[i + 0][j + 0][k + 0] * tx * ty * tz;
-  temp += mesh[i + 0][j + 0][k + 1] * tx * ty * dz;
-  temp += mesh[i + 0][j + 1][k + 0] * tx * dy * tz;
-  temp += mesh[i + 0][j + 1][k + 1] * tx * dy * dz;
-  temp += mesh[i + 1][j + 0][k + 0] * dx * ty * tz;
-  temp += mesh[i + 1][j + 0][k + 1] * dx * ty * dz;
-  temp += mesh[i + 1][j + 1][k + 0] * dx * dy * tz;
-  temp += mesh[i + 1][j + 1][k + 1] * dx * dy * dz;
+/**
+ * @brief Threadpool mapper that zeroes a contiguous slice of a double array.
+ */
+static void mesh_zero_mapper(void *map_data, int num_elements,
+                             void *extra_data) {
+  const int *chunk_ids = (const int *)map_data;
+  const struct mesh_zero_data *data = (const struct mesh_zero_data *)extra_data;
+  const size_t count = data->count;
+  const size_t nchunks = (size_t)data->nchunks;
 
-  return temp;
+  for (int idx = 0; idx < num_elements; ++idx) {
+    const size_t c = (size_t)chunk_ids[idx];
+    const size_t lo = (count * c) / nchunks;
+    const size_t hi = (count * (c + 1)) / nchunks;
+    if (hi > lo) memset(data->array + lo, 0, (hi - lo) * sizeof(double));
+  }
+}
+
+/**
+ * @brief Zero a double array in parallel using the threadpool.
+ */
+static void mesh_zero_parallel(struct threadpool *tp, double *array,
+                               const size_t count) {
+  if (count == 0) return;
+
+  /* Avoid threadpool wake-up overhead for tiny arrays. */
+  if (tp->num_threads <= 1 || count < 16384) {
+    memset(array, 0, count * sizeof(double));
+    return;
+  }
+
+  const int nchunks = tp->num_threads;
+  int *chunk_ids = (int *)malloc((size_t)nchunks * sizeof(int));
+  if (chunk_ids == NULL) error("Failed to allocate chunk_ids for mesh zero.");
+  for (int c = 0; c < nchunks; ++c) chunk_ids[c] = c;
+
+  struct mesh_zero_data zdata;
+  zdata.array = array;
+  zdata.count = count;
+  zdata.nchunks = nchunks;
+
+  threadpool_map(tp, mesh_zero_mapper, chunk_ids, nchunks, sizeof(int), 1,
+                 &zdata);
+  free(chunk_ids);
 }
 
 /**
@@ -344,52 +367,103 @@ void mesh_to_gpart_CIC(struct gpart *gp, const double *pot, const int N,
 #endif
 #endif
 
-  /* First, copy the necessary part of the mesh for stencil operations */
-  /* This includes box-wrapping in all 3 dimensions. */
-  double phi[6][6][6];
-  for (int iii = -2; iii <= 3; ++iii) {
-    for (int jjj = -2; jjj <= 3; ++jjj) {
-      for (int kkk = -2; kkk <= 3; ++kkk) {
-        phi[iii + 2][jjj + 2][kkk + 2] =
-            pot[row_major_id_periodic(i + iii, j + jjj, k + kkk, N)];
+  /* Fold the 4th-order finite-difference stencil into the 1D CIC weights
+   * along each axis (6 taps at offsets -2, -1, 0, +1, +2, +3). Because CIC
+   * interpolation and the finite difference are linear and shift-invariant,
+   * they commute: only the 56 cross-stencil mesh nodes actually read by the
+   * potential and 3 gradient components need to be touched (instead of copying
+   * a 6x6x6 = 216-node cube and evaluating 13 separate CIC interpolations). */
+  const double wx[6] = {
+      -(1. / 12.) * tx, (2. / 3.) * tx - (1. / 12.) * dx, (2. / 3.) * dx,
+      -(2. / 3.) * tx,  (1. / 12.) * tx - (2. / 3.) * dx, (1. / 12.) * dx};
+  const double wy[6] = {
+      -(1. / 12.) * ty, (2. / 3.) * ty - (1. / 12.) * dy, (2. / 3.) * dy,
+      -(2. / 3.) * ty,  (1. / 12.) * ty - (2. / 3.) * dy, (1. / 12.) * dy};
+  const double wz[6] = {
+      -(1. / 12.) * tz, (2. / 3.) * tz - (1. / 12.) * dz, (2. / 3.) * dz,
+      -(2. / 3.) * tz,  (1. / 12.) * tz - (2. / 3.) * dz, (1. / 12.) * dz};
+  const double w0[2] = {tx, dx};
+  const double w1[2] = {ty, dy};
+
+  /* Periodic wrapping once per axis, then unit-step with wrap-around. */
+  const size_t stride_y = (size_t)N;
+  const size_t stride_x = stride_y * stride_y;
+  int cx = (i >= 2) ? (i - 2) : (((i - 2) % N) + N) % N;
+  int cy = (j >= 2) ? (j - 2) : (((j - 2) % N) + N) % N;
+  int cz = (k >= 2) ? (k - 2) : (((k - 2) % N) + N) % N;
+  size_t ox[6], oy[6], oz[6];
+  for (int t = 0; t < 6; ++t) {
+    ox[t] = (size_t)cx * stride_x;
+    oy[t] = (size_t)cy * stride_y;
+    oz[t] = (size_t)cz;
+    if (++cx == N) cx = 0;
+    if (++cy == N) cy = 0;
+    if (++cz == N) cz = 0;
+  }
+
+  /* Accumulate along z first:
+   *  - Core 2x2 z-pencils (offsets 2..3 in x and y): feeds pot, a_z, a_x, a_y
+   *  - x-wings (offsets {0,1,4,5} in x, {2,3} in y): feeds a_x (2 z-nodes)
+   *  - y-wings (offsets {2,3} in x, {0,1,4,5} in y): feeds a_y (2 z-nodes) */
+  double Rc[6] = {0., 0., 0., 0., 0., 0.};
+  double Rx[2] = {0., 0.};
+  double Ry[2] = {0., 0.};
+  const int zcontig = (oz[5] == oz[0] + 5);
+
+  for (int ii = 2; ii < 4; ++ii) {
+    for (int jj = 2; jj < 4; ++jj) {
+      const double *const row = pot + ox[ii] + oy[jj];
+      const double c_core = w0[ii - 2] * w1[jj - 2];
+      const double c_x = wx[ii] * w1[jj - 2];
+      const double c_y = w0[ii - 2] * wy[jj];
+      if (zcontig) {
+        const double *const z = row + oz[0];
+        for (int kk = 0; kk < 6; ++kk) Rc[kk] += c_core * z[kk];
+        Rx[0] += c_x * z[2];
+        Rx[1] += c_x * z[3];
+        Ry[0] += c_y * z[2];
+        Ry[1] += c_y * z[3];
+      } else {
+        for (int kk = 0; kk < 6; ++kk) Rc[kk] += c_core * row[oz[kk]];
+        Rx[0] += c_x * row[oz[2]];
+        Rx[1] += c_x * row[oz[3]];
+        Ry[0] += c_y * row[oz[2]];
+        Ry[1] += c_y * row[oz[3]];
       }
     }
   }
 
-  /* Some local accumulators */
-  double p = 0.;
-  double a[3] = {0.};
+  static const int wings[4] = {0, 1, 4, 5};
+  for (int wi = 0; wi < 4; ++wi) {
+    const int ii = wings[wi];
+    for (int jj = 2; jj < 4; ++jj) {
+      const double *const row = pot + ox[ii] + oy[jj];
+      const double c_x = wx[ii] * w1[jj - 2];
+      Rx[0] += c_x * row[oz[2]];
+      Rx[1] += c_x * row[oz[3]];
+    }
+  }
 
-  /* Indices of (i,j,k) in the local copy of the mesh */
-  const int ii = 2, jj = 2, kk = 2;
+  for (int ii = 2; ii < 4; ++ii) {
+    for (int wj = 0; wj < 4; ++wj) {
+      const int jj = wings[wj];
+      const double *const row = pot + ox[ii] + oy[jj];
+      const double c_y = w0[ii - 2] * wy[jj];
+      Ry[0] += c_y * row[oz[2]];
+      Ry[1] += c_y * row[oz[3]];
+    }
+  }
 
-  /* Simple CIC for the potential itself */
-  p += CIC_get(phi, ii, jj, kk, tx, ty, tz, dx, dy, dz);
-
-  /* ---- */
-
-  /* 5-point stencil along each axis for the accelerations */
-  a[0] += (1. / 12.) * CIC_get(phi, ii + 2, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] -= (2. / 3.) * CIC_get(phi, ii + 1, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] += (2. / 3.) * CIC_get(phi, ii - 1, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] -= (1. / 12.) * CIC_get(phi, ii - 2, jj, kk, tx, ty, tz, dx, dy, dz);
-
-  a[1] += (1. / 12.) * CIC_get(phi, ii, jj + 2, kk, tx, ty, tz, dx, dy, dz);
-  a[1] -= (2. / 3.) * CIC_get(phi, ii, jj + 1, kk, tx, ty, tz, dx, dy, dz);
-  a[1] += (2. / 3.) * CIC_get(phi, ii, jj - 1, kk, tx, ty, tz, dx, dy, dz);
-  a[1] -= (1. / 12.) * CIC_get(phi, ii, jj - 2, kk, tx, ty, tz, dx, dy, dz);
-
-  a[2] += (1. / 12.) * CIC_get(phi, ii, jj, kk + 2, tx, ty, tz, dx, dy, dz);
-  a[2] -= (2. / 3.) * CIC_get(phi, ii, jj, kk + 1, tx, ty, tz, dx, dy, dz);
-  a[2] += (2. / 3.) * CIC_get(phi, ii, jj, kk - 1, tx, ty, tz, dx, dy, dz);
-  a[2] -= (1. / 12.) * CIC_get(phi, ii, jj, kk - 2, tx, ty, tz, dx, dy, dz);
-
-  /* ---- */
+  const double p = tz * Rc[2] + dz * Rc[3];
+  const double ax = tz * Rx[0] + dz * Rx[1];
+  const double ay = tz * Ry[0] + dz * Ry[1];
+  double az = 0.;
+  for (int kk = 0; kk < 6; ++kk) az += wz[kk] * Rc[kk];
 
   /* Store things back */
-  gp->a_grav_mesh[0] = fac * a[0];
-  gp->a_grav_mesh[1] = fac * a[1];
-  gp->a_grav_mesh[2] = fac * a[2];
+  gp->a_grav_mesh[0] = fac * ax;
+  gp->a_grav_mesh[1] = fac * ay;
+  gp->a_grav_mesh[2] = fac * az;
   gravity_add_comoving_mesh_potential(gp, p);
 }
 
@@ -504,91 +578,88 @@ struct Green_function_data {
   fftw_complex *frho;
   double green_fac;
   double a_smooth2;
-  double k_fac;
   int slice_offset;
   int slice_width;
+  const double *sinc_inv4;
+  const double *k2_1d;
+#ifdef GADGET2_LONG_RANGE_CORRECTION
+  const double *exp_1d;
+  const double *sz_ez;
+#endif
 };
 
 /**
  * @brief Mapper function for the application of the Green function.
  *
- * @param map_data The array of the density field Fourier transform.
- * @param num The number of elements to iterate on (along the x-axis).
+ * Iterates over (i, j) rows of the local slice so threads stay utilised even
+ * when slice_width < nr_threads under distributed MPI, and uses precomputed 1D
+ * separable sinc^-4 and smoothing tables to avoid inner-loop sin()/exp() calls.
+ *
+ * @param map_data Pointer to the first (i, j) row in this thread's chunk.
+ * @param num The number of (i, j) rows to process.
  * @param extra The properties of the Green function.
  */
 void mesh_apply_Green_function_mapper(void *map_data, const int num,
                                       void *extra) {
 
-  struct Green_function_data *data = (struct Green_function_data *)extra;
+  const struct Green_function_data *data =
+      (const struct Green_function_data *)extra;
 
   /* Unpack the array */
   fftw_complex *const frho = data->frho;
   const int N = data->N;
   const int N_half = N / 2;
+  const size_t row_stride = (size_t)(N_half + 1);
 
-  /* Unpack the Green function properties */
+  /* Unpack precomputed 1D tables and Green function properties */
   const double green_fac = data->green_fac;
-  const double a_smooth2 = data->a_smooth2;
-  const double k_fac = data->k_fac;
-
-  /* Find what slice of the full mesh is stored on this MPI rank */
   const int slice_offset = data->slice_offset;
+  const double *const sinc_inv4 = data->sinc_inv4;
+  const double *const k2_1d = data->k2_1d;
+#ifdef GADGET2_LONG_RANGE_CORRECTION
+  const double *const exp_1d = data->exp_1d;
+  const double *const sz_ez = data->sz_ez;
+#else
+  const double a_smooth2 = data->a_smooth2;
+#endif
 
-  /* Range of x coordinates in the full mesh handled by this call */
-  const int i_start = ((fftw_complex *)map_data - frho) + slice_offset;
-  const int i_end = i_start + num;
+  /* Starting (i_local, j) row index within this rank's slice */
+  const size_t row_start =
+      (size_t)((fftw_complex *)map_data - frho) / row_stride;
 
-  /* Loop over the x range corresponding to this thread */
-  for (int i = i_start; i < i_end; ++i) {
+  /* Loop over the (i, j) rows assigned to this thread */
+  for (int r = 0; r < num; ++r) {
+    const size_t row_idx = row_start + (size_t)r;
+    const int i = (int)(row_idx / (size_t)N) + slice_offset;
+    const int j = (int)(row_idx % (size_t)N);
+    fftw_complex *restrict row = frho + row_idx * row_stride;
 
-    /* kx component of vector in Fourier space and 1/sinc(kx) */
-    const int kx = (i > N_half ? i - N : i);
-    const double kx_d = (double)kx;
-    const double fx = k_fac * kx_d;
-    const double sinc_kx_inv = (kx != 0) ? fx / sin(fx) : 1.;
-
-    for (int j = 0; j < N; ++j) {
-
-      /* ky component of vector in Fourier space and 1/sinc(ky) */
-      const int ky = (j > N_half ? j - N : j);
-      const double ky_d = (double)ky;
-      const double fy = k_fac * ky_d;
-      const double sinc_ky_inv = (ky != 0) ? fy / sin(fy) : 1.;
-
-      for (int k = 0; k < N_half + 1; ++k) {
-
-        /* kz component of vector in Fourier space and 1/sinc(kz) */
-        const int kz = (k > N_half ? k - N : k);
-        const double kz_d = (double)kz;
-        const double fz = k_fac * kz_d;
-        const double sinc_kz_inv = (kz != 0) ? fz / (sin(fz) + FLT_MIN) : 1.;
-
-        /* Norm of vector in Fourier space */
-        const double k2 = (kx_d * kx_d + ky_d * ky_d + kz_d * kz_d);
-
-        /* Avoid FPEs... */
-        if (k2 == 0.) continue;
-
-        /* Green function */
-        double W = 1.;
-        fourier_kernel_long_grav_eval(k2 * a_smooth2, &W);
-        const double green_cor = green_fac * W / (k2 + FLT_MIN);
-
-        /* Deconvolution of CIC */
-        const double CIC_cor = sinc_kx_inv * sinc_ky_inv * sinc_kz_inv;
-        const double CIC_cor2 = CIC_cor * CIC_cor;
-        const double CIC_cor4 = CIC_cor2 * CIC_cor2;
-
-        /* Combined correction */
-        const double total_cor = green_cor * CIC_cor4;
-
-        /* Apply to the mesh */
-        const int index =
-            N * (N_half + 1) * (i - slice_offset) + (N_half + 1) * j + k;
-        frho[index][0] *= total_cor;
-        frho[index][1] *= total_cor;
-      }
+    const double xy_k2 = k2_1d[i] + k2_1d[j];
+#ifdef GADGET2_LONG_RANGE_CORRECTION
+    /* Gaussian long-range filter exp(-k^2 * a_smooth^2) and CIC deconvolution
+     * sinc^-4(k) are both separable along x, y, z, leaving a branchless inner
+     * loop that auto-vectorises across k. */
+    const double xy_fac =
+        green_fac * sinc_inv4[i] * sinc_inv4[j] * exp_1d[i] * exp_1d[j];
+    for (int k = 0; k < N_half + 1; ++k) {
+      const double k2 = xy_k2 + k2_1d[k];
+      const double denom = (k2 > 0.) ? k2 : 1.;
+      const double total_cor = (k2 > 0.) ? (xy_fac * sz_ez[k] / denom) : 0.;
+      row[k][0] *= total_cor;
+      row[k][1] *= total_cor;
     }
+#else
+    const double xy_fac = green_fac * sinc_inv4[i] * sinc_inv4[j];
+    for (int k = 0; k < N_half + 1; ++k) {
+      const double k2 = xy_k2 + k2_1d[k];
+      if (k2 == 0.) continue;
+      double W = 1.;
+      fourier_kernel_long_grav_eval(k2 * a_smooth2, &W);
+      const double total_cor = (xy_fac * W / (k2 + FLT_MIN)) * sinc_inv4[k];
+      row[k][0] *= total_cor;
+      row[k][1] *= total_cor;
+    }
+#endif
   }
 }
 
@@ -613,22 +684,70 @@ void mesh_apply_Green_function(struct threadpool *tp, fftw_complex *frho,
                                const int N, const double r_s,
                                const double box_size) {
 
+  if (slice_width <= 0) return;
+
+  const int N_half = N / 2;
+  const double a_smooth2 = 4. * M_PI * M_PI * r_s * r_s / (box_size * box_size);
+  const double k_fac = M_PI / (double)N;
+
+  /* Precompute 1D tables along each axis once (length N) instead of calling
+   * sin() and exp() N*N*(N/2+1) times inside the 3D loop. */
+#ifdef GADGET2_LONG_RANGE_CORRECTION
+  const size_t table_len = 3 * (size_t)N + (size_t)(N_half + 1);
+#else
+  const size_t table_len = 2 * (size_t)N;
+#endif
+  double *table = (double *)malloc(table_len * sizeof(double));
+  if (table == NULL) error("Failed to allocate 1D Green function tables.");
+
+  double *sinc_inv4 = table;
+  double *k2_1d = sinc_inv4 + N;
+#ifdef GADGET2_LONG_RANGE_CORRECTION
+  double *exp_1d = k2_1d + N;
+  double *sz_ez = exp_1d + N;
+#endif
+
+  for (int q = 0; q < N; ++q) {
+    const int n = (q > N_half) ? (q - N) : q;
+    const double nd = (double)n;
+    const double f = k_fac * nd;
+    const double s = (n != 0) ? f / (sin(f) + FLT_MIN) : 1.;
+    const double s2 = s * s;
+    sinc_inv4[q] = s2 * s2;
+    k2_1d[q] = nd * nd;
+#ifdef GADGET2_LONG_RANGE_CORRECTION
+    exp_1d[q] = exp(-k2_1d[q] * a_smooth2);
+#endif
+  }
+#ifdef GADGET2_LONG_RANGE_CORRECTION
+  for (int k = 0; k < N_half + 1; ++k) {
+    sz_ez[k] = sinc_inv4[k] * exp_1d[k];
+  }
+#endif
+
   /* Some common factors */
   struct Green_function_data data;
   data.frho = frho;
   data.N = N;
   data.green_fac = -1. / (M_PI * box_size);
-  data.a_smooth2 = 4. * M_PI * M_PI * r_s * r_s / (box_size * box_size);
-  data.k_fac = M_PI / (double)N;
+  data.a_smooth2 = a_smooth2;
   data.slice_offset = slice_offset;
   data.slice_width = slice_width;
+  data.sinc_inv4 = sinc_inv4;
+  data.k2_1d = k2_1d;
+#ifdef GADGET2_LONG_RANGE_CORRECTION
+  data.exp_1d = exp_1d;
+  data.sz_ez = sz_ez;
+#endif
 
-  /* Parallelize the Green function application using the threadpool
-     to split the x-axis loop over the threads.
-     The array is N x N x (N/2). We use the thread to each deal with
-     a range [i_min, i_max[ x N x (N/2) */
-  threadpool_map(tp, mesh_apply_Green_function_mapper, frho, slice_width,
-                 sizeof(fftw_complex), threadpool_auto_chunk_size, &data);
+  /* Parallelise across all slice_width * N rows of length (N/2 + 1) complex
+   * elements so threads are never starved when slice_width < nr_threads. */
+  const size_t nr_rows = (size_t)slice_width * (size_t)N;
+  const int row_bytes = (N_half + 1) * (int)sizeof(fftw_complex);
+  threadpool_map(tp, mesh_apply_Green_function_mapper, frho, nr_rows, row_bytes,
+                 threadpool_auto_chunk_size, &data);
+
+  free(table);
 
   /* Correct singularity at (0,0,0) */
   if (slice_offset == 0 && slice_width > 0) {
@@ -715,7 +834,7 @@ void compute_potential_distributed(struct pm_mesh *mesh, const struct space *s,
    * Note: nalloc is the number of *complex* values.
    */
   double *rho_slice = (double *)fftw_malloc(2 * nalloc * sizeof(double));
-  memset(rho_slice, 0, 2 * nalloc * sizeof(double));
+  mesh_zero_parallel(tp, rho_slice, 2 * (size_t)nalloc);
 
   tic = getticks();
 
@@ -882,8 +1001,8 @@ void compute_potential_global(struct pm_mesh *mesh, const struct space *s,
 
   ticks tic = getticks();
 
-  /* Zero everything */
-  bzero(rho, N * N * N * sizeof(double));
+  /* Zero the mesh in parallel across the threadpool */
+  mesh_zero_parallel(tp, rho, (size_t)N * (size_t)N * (size_t)N);
 
   /* Gather some neutrino constants if using delta-f weighting on the mesh */
   struct neutrino_model nu_model;
@@ -1101,7 +1220,7 @@ void pm_mesh_free(struct pm_mesh *mesh) {
 
   if (!mesh->distributed_mesh && mesh->potential_global) {
     memuse_log_allocation("fftw_mesh.potential", mesh->potential_global, 0, 0);
-    free(mesh->potential_global);
+    fftw_free(mesh->potential_global);
     mesh->potential_global = NULL;
   }
 

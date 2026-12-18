@@ -83,102 +83,95 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2L_accept(
     const struct gravity_tensors *restrict B, const float r2,
     const int use_rebuild_sizes, const int periodic) {
 
-  /* Order of the expansion */
-  const int p = 2;
-
   /* Sizes of the multipoles */
   const float rho_A = use_rebuild_sizes ? A->r_max_rebuild : A->r_max;
   const float rho_B = use_rebuild_sizes ? B->r_max_rebuild : B->r_max;
 
-  /* Max size of both multipoles */
-  const float rho_max = max(rho_A, rho_B);
+  /* Get the sum of the multipole sizes */
+  const float rho_sum = rho_A + rho_B;
 
   /* Get the softening */
   const float max_softening =
       max(A->m_pole.max_softening, B->m_pole.max_softening);
 
-  /* Compute the error estimator (without the 1/M_B term that cancels out) */
-  float E_BA_term = 0.f;
-  for (int n = 0; n <= p; ++n) {
-    E_BA_term +=
-        binomial(p, n) * B->m_pole.power[n] * integer_powf(rho_A, p - n);
-  }
-  E_BA_term *= 8.f;
-  if (rho_A + rho_B > 0.f) {
-    E_BA_term *= rho_max;
-    ;
-    E_BA_term /= (rho_A + rho_B);
-  }
+  /* Condition 2 (common to all MACs): we are not below softening */
+  const int cond_2 =
+      props->use_tree_below_softening || max_softening * max_softening < r2;
 
-  /* Compute r^p = (r^2)^(p/2) */
-  const float r_to_p = integer_powf(r2, (p / 2));
+  if (!props->use_advanced_MAC) {
 
-  float f_MAC_inv;
-  if (periodic && props->consider_truncation_in_MAC) {
-    f_MAC_inv = gravity_f_MAC_inverse(max_softening, props->r_s_inv, r2);
-  } else {
-    f_MAC_inv = r2;
+    /* Purely geometric criterion: skip error estimator and truncation math. */
+    const float theta_crit = props->theta_crit;
+    const float theta_crit2 = theta_crit * theta_crit;
+    const int cond_1 = rho_sum * rho_sum < theta_crit2 * r2;
+    return cond_1 && cond_2;
   }
 
-  /* Get the mimimal acceleration in A */
+  /* Get the minimal acceleration in A */
   const float min_a_grav = A->m_pole.min_old_a_grav_norm;
 
-  /* Maximal mass */
-  const float M_max = max(A->m_pole.M_000, B->m_pole.M_000);
+  if (props->use_gadget_tolerance) {
 
-  /* Get the relative tolerance */
-  const float eps = props->adaptive_tolerance;
-
-  /* Get the basic geometric critical angle */
-  const float theta_crit = props->theta_crit;
-  const float theta_crit2 = theta_crit * theta_crit;
-
-  /* Get the sum of the multipole sizes */
-  const float rho_sum = rho_A + rho_B;
-
-  if (props->use_advanced_MAC && props->use_gadget_tolerance) {
+    if (!cond_2) return 0;
 
     /* Gadget 4 paper -- eq. 36 */
+    const float rho_max = max(rho_A, rho_B);
+    const float M_max = max(A->m_pole.M_000, B->m_pole.M_000);
+    const float eps = props->adaptive_tolerance;
+    const float f_MAC_inv =
+        (periodic && props->consider_truncation_in_MAC)
+            ? gravity_f_MAC_inverse(max_softening, props->r_s_inv, r2)
+            : r2;
     const int power = SELF_GRAVITY_MULTIPOLE_ORDER - 1;
     const float ratio = integer_powf(rho_max / sqrtf(r2), power);
     const int cond_1 = M_max * ratio < eps * min_a_grav * f_MAC_inv;
 
-    const int cond_2 =
-        props->use_tree_below_softening || max_softening * max_softening < r2;
+    return cond_1;
 
-    return cond_1 && cond_2;
-
-  } else if (props->use_advanced_MAC && !props->use_gadget_tolerance) {
+  } else {
 
 #ifdef SWIFT_DEBUG_CHECKS
     if (min_a_grav == 0.) error("Acceleration is 0");
 #endif
 
-    /* Test the different conditions */
-
-    /* Condition 1: We are in the converging part of the Taylor expansion */
+    /* Condition 1: We are in the converging part of the Taylor expansion.
+     * Short-circuit before evaluating the Dehnen error estimator and
+     * truncation factor when distance or softening already rejects the pair. */
     const int cond_1 = rho_sum * rho_sum < r2;
+    if (!(cond_1 && cond_2)) return 0;
 
-    /* Condition 2: We are not below softening */
-    const int cond_2 =
-        props->use_tree_below_softening || max_softening * max_softening < r2;
+    /* Order of the expansion */
+    const int p = 2;
+
+    /* Max size of both multipoles */
+    const float rho_max = max(rho_A, rho_B);
+
+    /* Compute the error estimator (without the 1/M_B term that cancels out) */
+    float E_BA_term = 0.f;
+    for (int n = 0; n <= p; ++n) {
+      E_BA_term +=
+          binomial(p, n) * B->m_pole.power[n] * integer_powf(rho_A, p - n);
+    }
+    E_BA_term *= 8.f;
+    if (rho_sum > 0.f) {
+      E_BA_term *= rho_max;
+      E_BA_term /= rho_sum;
+    }
+
+    /* Compute r^p = (r^2)^(p/2) */
+    const float r_to_p = integer_powf(r2, (p / 2));
+
+    const float f_MAC_inv =
+        (periodic && props->consider_truncation_in_MAC)
+            ? gravity_f_MAC_inverse(max_softening, props->r_s_inv, r2)
+            : r2;
+
+    /* Get the relative tolerance */
+    const float eps = props->adaptive_tolerance;
 
     /* Condition 3: The contribution is accurate enough
      * (E_BA * (1 / r^(p)) * ((1 / r^2) * W) < eps * a_min) */
-    const int cond_3 = E_BA_term < eps * min_a_grav * r_to_p * f_MAC_inv;
-
-    return cond_1 && cond_2 && cond_3;
-
-  } else {
-
-    /* Condition 1: We are obeying the purely geometric criterion */
-    const int cond_1 = rho_sum * rho_sum < theta_crit2 * r2;
-
-    /* Condition 2: We are not below softening */
-    const int cond_2 =
-        props->use_tree_below_softening || max_softening * max_softening < r2;
-
-    return cond_1 && cond_2;
+    return E_BA_term < eps * min_a_grav * r_to_p * f_MAC_inv;
   }
 }
 
@@ -201,6 +194,10 @@ __attribute__((nonnull, pure)) INLINE static int gravity_M2L_accept_symmetric(
     const struct gravity_props *props, const struct gravity_tensors *restrict A,
     const struct gravity_tensors *restrict B, const float r2,
     const int use_rebuild_sizes, const int periodic) {
+
+  /* Purely geometric MAC is already symmetric in A <-> B. */
+  if (!props->use_advanced_MAC)
+    return gravity_M2L_accept(props, A, B, r2, use_rebuild_sizes, periodic);
 
   return gravity_M2L_accept(props, A, B, r2, use_rebuild_sizes, periodic) &&
          gravity_M2L_accept(props, B, A, r2, use_rebuild_sizes, periodic);
