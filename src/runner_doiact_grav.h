@@ -102,15 +102,12 @@ static INLINE void runner_dopair_grav_mm_nonsym(struct runner *r,
 #endif
 
 #ifndef SWIFT_TASKS_WITHOUT_ATOMICS
-  /* Lock the multipoles
-   * Note we impose a hierarchy to solve the dining philosopher problem */
-  if (ci < cj) {
-    lock_lock(&ci->grav.mlock);
-    lock_lock(&cj->grav.mlock);
-  } else {
-    lock_lock(&cj->grav.mlock);
-    lock_lock(&ci->grav.mlock);
-  }
+  /* Lock only ci: runner_dopair_grav_mm_nonsym only writes to
+   * ci->grav.multipole->pot and strictly reads cj->grav.multipole->{m_pole,CoM}
+   * (already drifted to e->ti_current). Skipping cj->grav.mlock avoids
+   * unnecessary lock contention on shared source cells during long-range and
+   * one-sided M2L interactions. */
+  lock_lock(&ci->grav.mlock);
 #endif
 
   /* Let's interact at this level */
@@ -118,9 +115,8 @@ static INLINE void runner_dopair_grav_mm_nonsym(struct runner *r,
                      cj->grav.multipole->CoM, props, periodic, dim, r_s_inv);
 
 #ifndef SWIFT_TASKS_WITHOUT_ATOMICS
-  /* Unlock the multipoles */
+  /* Unlock ci's multipole */
   if (lock_unlock(&ci->grav.mlock) != 0) error("Failed to unlock multipole");
-  if (lock_unlock(&cj->grav.mlock) != 0) error("Failed to unlock multipole");
 #endif
 
   TIMER_TOC(timer_dopair_grav_mm);

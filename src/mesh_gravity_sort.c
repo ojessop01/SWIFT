@@ -25,397 +25,213 @@
 
 /* Local includes. */
 #include "align.h"
-#include "atomic.h"
 #include "error.h"
 #include "row_major_id.h"
 #include "threadpool.h"
 
-struct mapper_extra_data {
-
-  /* Mesh size */
-  int N;
-
-  /* Buckets */
-  size_t *bucket_counts;
-};
-
 /**
- * @param Count how may mesh cells will end up in each x-coord bucket.
- */
-void bucket_sort_mesh_key_value_rho_count_mapper(void *map_data, int nr_parts,
-                                                 void *extra_data) {
-
-  /* Unpack the data */
-  const struct mesh_key_value_rho *array_in =
-      (const struct mesh_key_value_rho *)map_data;
-  struct mapper_extra_data *data = (struct mapper_extra_data *)extra_data;
-  const int N = data->N;
-  size_t *global_bucket_counts = data->bucket_counts;
-
-  /* Local buckets */
-  size_t *local_bucket_counts = (size_t *)calloc(N, sizeof(size_t));
-
-  /* Count how many items will land in each bucket. */
-  for (int i = 0; i < nr_parts; ++i) {
-
-    const size_t key = array_in[i].key;
-
-    /* Get the x coordinate of this mesh cell in the global mesh
-     * Note: we don't need to sort more precisely than just
-     * the x coordinate */
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-
-#ifdef SWIFT_DEBUG_CHECKS
-    if (mesh_x < 0) error("Invalid mesh cell x-coordinate (too small)");
-    if (mesh_x >= N) error("Invalid mesh cell x-coordinate (too large)");
-#endif
-
-    /* Add a contribution to the bucket count */
-    local_bucket_counts[mesh_x]++;
-  }
-
-  /* Now write back to memory */
-  for (int i = 0; i < N; ++i) {
-    atomic_add(&global_bucket_counts[i], local_bucket_counts[i]);
-  }
-
-  /* Clean up */
-  free(local_bucket_counts);
-}
-
-/**
- * @param Count how may mesh cells will end up in each x-coord bucket.
- */
-void bucket_sort_mesh_key_value_pot_count_mapper(void *map_data, int nr_parts,
-                                                 void *extra_data) {
-
-  /* Unpack the data */
-  const struct mesh_key_value_pot *array_in =
-      (const struct mesh_key_value_pot *)map_data;
-  struct mapper_extra_data *data = (struct mapper_extra_data *)extra_data;
-  const int N = data->N;
-  size_t *global_bucket_counts = data->bucket_counts;
-
-  /* Local buckets */
-  size_t *local_bucket_counts = (size_t *)calloc(N, sizeof(size_t));
-
-  /* Count how many items will land in each bucket. */
-  for (int i = 0; i < nr_parts; ++i) {
-
-    const size_t key = array_in[i].key;
-
-    /* Get the x coordinate of this mesh cell in the global mesh
-     * Note: we don't need to sort more precisely than just
-     * the x coordinate */
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-
-#ifdef SWIFT_DEBUG_CHECKS
-    if (mesh_x < 0) error("Invalid mesh cell x-coordinate (too small)");
-    if (mesh_x >= N) error("Invalid mesh cell x-coordinate (too large)");
-#endif
-
-    /* Add a contribution to the bucket count */
-    local_bucket_counts[mesh_x]++;
-  }
-
-  /* Now write back to memory */
-  for (int i = 0; i < N; ++i) {
-    atomic_add(&global_bucket_counts[i], local_bucket_counts[i]);
-  }
-
-  /* Clean up */
-  free(local_bucket_counts);
-}
-
-/**
- * @param Count how may mesh cells will end up in each cell index
- */
-void bucket_sort_mesh_key_value_pot_index_count_mapper(void *map_data,
-                                                       int nr_parts,
-                                                       void *extra_data) {
-
-  /* Unpack the data */
-  const struct mesh_key_value_pot *array_in =
-      (const struct mesh_key_value_pot *)map_data;
-  struct mapper_extra_data *data = (struct mapper_extra_data *)extra_data;
-  const int N = data->N;
-  size_t *global_bucket_counts = data->bucket_counts;
-
-  /* Local buckets */
-  size_t *local_bucket_counts = (size_t *)calloc(N, sizeof(size_t));
-
-  /* Count how many items will land in each bucket. */
-  for (int i = 0; i < nr_parts; ++i) {
-
-    const size_t key = array_in[i].cell_index;
-
-    /* Get the cell_index */
-    const int cell_id = cell_index_extract_patch_index(key);
-
-#ifdef SWIFT_DEBUG_CHECKS
-    if (cell_id < 0) error("Invalid mesh cell x-coordinate (too small)");
-    if (cell_id >= N) error("Invalid mesh cell x-coordinate (too large)");
-#endif
-
-    /* Add a contribution to the bucket count */
-    local_bucket_counts[cell_id]++;
-  }
-
-  /* Now write back to memory */
-  for (int i = 0; i < N; ++i) {
-    atomic_add(&global_bucket_counts[i], local_bucket_counts[i]);
-  }
-
-  /* Clean up */
-  free(local_bucket_counts);
-}
-
-/**
- * @brief Bucket sort of the array of mesh cells based on their x-coord.
+ * @brief Choose chunk count for lock-free two-pass parallel bucket sorting.
  *
- * Note the two mesh_key_value_rho arrays must be aligned on
- * SWIFT_CACHE_ALIGNMENT.
- *
- * @param array_in The unsorted array of mesh-key value pairs.
- * @param count The number of elements in the mesh-key value pair arrays.
- * @param N The size of the mesh. (i.e. the number of possible x-axis values)
- * @param tp The #threadpool object.
- * @param array_out The sorted array of mesh-key value pairs (to be filled).
- * @param bucket_offsets The offsets in the sorted array where we change x-coord
- * (to be filled).
+ * Caps the per-chunk histogram table to ~16 MiB and ensures the prefix-sum
+ * pass stays negligible relative to the number of elements being sorted.
  */
+static int bucket_sort_nchunks(const struct threadpool *tp, const size_t count,
+                               const size_t stride) {
+  if (tp->num_threads <= 1 || count < 4096 || stride == 0) return 1;
+  int nchunks = tp->num_threads;
+  const size_t max_by_work = count / (4u * stride);
+  const size_t max_by_mem = (2u * 1024u * 1024u) / stride;
+  size_t limit = (max_by_work < max_by_mem) ? max_by_work : max_by_mem;
+  if (limit < 1u) limit = 1u;
+  if ((size_t)nchunks > limit) nchunks = (int)limit;
+  if ((size_t)nchunks > count) nchunks = (int)count;
+  return nchunks;
+}
+
+/**
+ * @brief Convert per-chunk histograms [nchunks][stride] into disjoint
+ * per-chunk write cursors and (optionally) per-bucket starting offsets.
+ */
+static size_t bucket_sort_prefix_sum(size_t *chunk_offsets, const int nchunks,
+                                     const int N, const size_t stride,
+                                     size_t *bucket_offsets) {
+  size_t running = 0;
+  for (int b = 0; b < N; ++b) {
+    if (bucket_offsets != NULL) bucket_offsets[b] = running;
+    for (int c = 0; c < nchunks; ++c) {
+      const size_t slot = (size_t)c * stride + (size_t)b;
+      const size_t cnt = chunk_offsets[slot];
+      chunk_offsets[slot] = running;
+      running += cnt;
+    }
+  }
+  return running;
+}
+
+#ifdef SWIFT_DEBUG_CHECKS
+#define CHECK_BUCKET_BOUNDS(b, N) \
+  if ((b) < 0 || (b) >= (N)) error("Invalid bucket index %d (N=%d)", (b), (N))
+#else
+#define CHECK_BUCKET_BOUNDS(b, N) ((void)0)
+#endif
+
+/* Generate lock-free two-pass (private chunk histogram + parallel stable
+ * scatter) bucket-sort helpers for each (key, value) type and bucket key. */
+#define DEFINE_BUCKET_SORT_HELPERS(SUFFIX, TYPE, BUCKET_EXPR)                  \
+  struct bucket_sort_##SUFFIX##_data {                                         \
+    const TYPE *array_in;                                                      \
+    TYPE *array_out;                                                           \
+    size_t count;                                                              \
+    size_t stride;                                                             \
+    int N;                                                                     \
+    int nchunks;                                                               \
+    size_t *chunk_offsets;                                                     \
+  };                                                                           \
+                                                                               \
+  static void bucket_sort_##SUFFIX##_count(void *map_data, int num_elements,   \
+                                           void *extra_data) {                 \
+    const int *chunk_ids = (const int *)map_data;                              \
+    struct bucket_sort_##SUFFIX##_data *data =                                 \
+        (struct bucket_sort_##SUFFIX##_data *)extra_data;                      \
+    const TYPE *const array_in = data->array_in;                               \
+    const size_t count = data->count;                                          \
+    const size_t stride = data->stride;                                        \
+    const int N = data->N;                                                     \
+    (void)N;                                                                   \
+    const size_t nchunks = (size_t)data->nchunks;                              \
+    for (int idx = 0; idx < num_elements; ++idx) {                             \
+      const size_t c = (size_t)chunk_ids[idx];                                 \
+      const size_t lo = (count * c) / nchunks;                                 \
+      const size_t hi = (count * (c + 1)) / nchunks;                           \
+      size_t *const my_counts = data->chunk_offsets + c * stride;              \
+      for (size_t i = lo; i < hi; ++i) {                                       \
+        const TYPE *const elem = &array_in[i];                                 \
+        const int bucket = (BUCKET_EXPR);                                      \
+        CHECK_BUCKET_BOUNDS(bucket, N);                                        \
+        my_counts[bucket]++;                                                   \
+      }                                                                        \
+    }                                                                          \
+  }                                                                            \
+                                                                               \
+  static void bucket_sort_##SUFFIX##_scatter(void *map_data, int num_elements, \
+                                             void *extra_data) {               \
+    const int *chunk_ids = (const int *)map_data;                              \
+    struct bucket_sort_##SUFFIX##_data *data =                                 \
+        (struct bucket_sort_##SUFFIX##_data *)extra_data;                      \
+    const TYPE *const array_in = data->array_in;                               \
+    TYPE *const array_out = data->array_out;                                   \
+    const size_t count = data->count;                                          \
+    const size_t stride = data->stride;                                        \
+    const int N = data->N;                                                     \
+    (void)N;                                                                   \
+    const size_t nchunks = (size_t)data->nchunks;                              \
+    for (int idx = 0; idx < num_elements; ++idx) {                             \
+      const size_t c = (size_t)chunk_ids[idx];                                 \
+      const size_t lo = (count * c) / nchunks;                                 \
+      const size_t hi = (count * (c + 1)) / nchunks;                           \
+      size_t *const my_offsets = data->chunk_offsets + c * stride;             \
+      for (size_t i = lo; i < hi; ++i) {                                       \
+        const TYPE *const elem = &array_in[i];                                 \
+        const int bucket = (BUCKET_EXPR);                                      \
+        array_out[my_offsets[bucket]++] = *elem;                               \
+      }                                                                        \
+    }                                                                          \
+  }                                                                            \
+                                                                               \
+  static void bucket_sort_##SUFFIX##_run(                                      \
+      const TYPE *array_in, const size_t count, const int N,                   \
+      struct threadpool *tp, TYPE *array_out, size_t *bucket_offsets) {        \
+    if (count == 0 || N == 0) {                                                \
+      if (N > 0 && bucket_offsets != NULL)                                     \
+        memset(bucket_offsets, 0, (size_t)N * sizeof(size_t));                 \
+      return;                                                                  \
+    }                                                                          \
+    /* Pad per-chunk row stride to 64-byte cache lines to prevent false        \
+     * sharing when N is small. */                                             \
+    const size_t stride = ((size_t)N + 7u) & ~(size_t)7u;                      \
+    const int nchunks = bucket_sort_nchunks(tp, count, stride);                \
+    size_t *chunk_offsets =                                                    \
+        (size_t *)calloc((size_t)nchunks * stride, sizeof(size_t));            \
+    int *chunk_ids = (int *)malloc((size_t)nchunks * sizeof(int));             \
+    if (chunk_offsets == NULL || chunk_ids == NULL)                            \
+      error("Failed to allocate bucket sort workspace.");                      \
+    for (int c = 0; c < nchunks; ++c) chunk_ids[c] = c;                        \
+    struct bucket_sort_##SUFFIX##_data data;                                   \
+    data.array_in = array_in;                                                  \
+    data.array_out = array_out;                                                \
+    data.count = count;                                                        \
+    data.stride = stride;                                                      \
+    data.N = N;                                                                \
+    data.nchunks = nchunks;                                                    \
+    data.chunk_offsets = chunk_offsets;                                        \
+    if (nchunks == 1) {                                                        \
+      bucket_sort_##SUFFIX##_count(chunk_ids, 1, &data);                       \
+    } else {                                                                   \
+      threadpool_map(tp, bucket_sort_##SUFFIX##_count, chunk_ids, nchunks,     \
+                     sizeof(int), 1, &data);                                   \
+    }                                                                          \
+    const size_t total = bucket_sort_prefix_sum(chunk_offsets, nchunks, N,     \
+                                                stride, bucket_offsets);       \
+    if (total != count) error("Bucket count is not matching");                 \
+    if (nchunks == 1) {                                                        \
+      bucket_sort_##SUFFIX##_scatter(chunk_ids, 1, &data);                     \
+    } else {                                                                   \
+      threadpool_map(tp, bucket_sort_##SUFFIX##_scatter, chunk_ids, nchunks,   \
+                     sizeof(int), 1, &data);                                   \
+    }                                                                          \
+    free(chunk_ids);                                                           \
+    free(chunk_offsets);                                                       \
+  }
+
+DEFINE_BUCKET_SORT_HELPERS(rho, struct mesh_key_value_rho,
+                           get_xcoord_from_padded_row_major_id(elem->key, N))
+
+DEFINE_BUCKET_SORT_HELPERS(pot, struct mesh_key_value_pot,
+                           get_xcoord_from_padded_row_major_id(elem->key, N))
+
+DEFINE_BUCKET_SORT_HELPERS(pot_index, struct mesh_key_value_pot,
+                           cell_index_extract_patch_index(elem->cell_index))
+
 void bucket_sort_mesh_key_value_rho(const struct mesh_key_value_rho *array_in,
                                     const size_t count, const int N,
                                     struct threadpool *tp,
                                     struct mesh_key_value_rho *array_out,
                                     size_t *bucket_offsets) {
-
-  /* Create an array of bucket counts and one of offsets */
-  size_t *bucket_counts = (size_t *)malloc(N * sizeof(size_t));
-  memset(bucket_counts, 0, N * sizeof(size_t));
-
-  struct mapper_extra_data extra_data;
-  extra_data.N = N;
-  extra_data.bucket_counts = bucket_counts;
-
-  /* Collect the number of items that will end up in each bucket */
-  threadpool_map(tp, bucket_sort_mesh_key_value_rho_count_mapper,
-                 (void *)array_in, count, sizeof(struct mesh_key_value_rho),
-                 threadpool_auto_chunk_size, &extra_data);
-
+  bucket_sort_rho_run(array_in, count, N, tp, array_out, bucket_offsets);
 #ifdef SWIFT_DEBUG_CHECKS
-  size_t count_check = 0;
-  for (int i = 0; i < N; ++i) count_check += bucket_counts[i];
-  if (count_check != count) error("Bucket count is not matching");
-#endif
-
-  /* Now we can build the array of offsets (cumsum of the counts) */
-  bucket_offsets[0] = 0;
-  for (int i = 1; i < N; ++i) {
-    bucket_offsets[i] = bucket_offsets[i - 1] + bucket_counts[i - 1];
-  }
-
-  /* Remind the compiler that the array is nicely aligned */
-  swift_declare_aligned_ptr(struct mesh_key_value_rho, array_out_aligned,
-                            array_out, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(const struct mesh_key_value_rho, array_in_aligned,
-                            array_in, SWIFT_CACHE_ALIGNMENT);
-
-  /* Now, we can do the actual sorting */
-  for (size_t i = 0; i < count; ++i) {
-
-    const size_t key = array_in_aligned[i].key;
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-
-    /* Where does this element land? */
-    const size_t index = bucket_offsets[mesh_x];
-
-    /* Copy the element to its correct position */
-    memcpy(&array_out_aligned[index], &array_in_aligned[i],
-           sizeof(struct mesh_key_value_rho));
-
-    /* Move the start of this bucket by one */
-    bucket_offsets[mesh_x]++;
-  }
-
-#ifdef SWIFT_DEBUG_CHECKS
-  /* Verify that things have indeed been sorted */
-  int last_mesh_x =
-      get_xcoord_from_padded_row_major_id(array_out_aligned[0].key, N);
-  ;
-  for (size_t i = 1; i < count; ++i) {
-    const size_t key = array_out_aligned[i].key;
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-    if (mesh_x < last_mesh_x) error("Unsorted array!");
-    last_mesh_x = mesh_x;
+  if (count > 0) {
+    int last_mesh_x = get_xcoord_from_padded_row_major_id(array_out[0].key, N);
+    for (size_t i = 1; i < count; ++i) {
+      const int mesh_x =
+          get_xcoord_from_padded_row_major_id(array_out[i].key, N);
+      if (mesh_x < last_mesh_x) error("Unsorted array!");
+      last_mesh_x = mesh_x;
+    }
   }
 #endif
-
-  /* Restore the bucket offsets to their former glory */
-  for (int i = 0; i < N; ++i) {
-    bucket_offsets[i] -= bucket_counts[i];
-  }
-
-  /* Clean up! */
-  free(bucket_counts);
 }
 
-/**
- * @brief Bucket sort of the array of mesh cells based on their x-coord.
- *
- * Note the two mesh_key_value_pot arrays must be aligned on
- * SWIFT_CACHE_ALIGNMENT.
- *
- * @param array_in The unsorted array of mesh-key value pairs.
- * @param count The number of elements in the mesh-key value pair arrays.
- * @param N The size of the mesh. (i.e. the number of possible x-axis values)
- * @param tp The #threadpool object.
- * @param array_out The sorted array of mesh-key value pairs (to be filled).
- * @param bucket_offsets The offsets in the sorted array where we change x-coord
- * (to be filled).
- */
 void bucket_sort_mesh_key_value_pot(const struct mesh_key_value_pot *array_in,
                                     const size_t count, const int N,
                                     struct threadpool *tp,
                                     struct mesh_key_value_pot *array_out,
                                     size_t *bucket_offsets) {
-
-  /* Create an array of bucket counts and one of offsets */
-  size_t *bucket_counts = (size_t *)malloc(N * sizeof(size_t));
-  memset(bucket_counts, 0, N * sizeof(size_t));
-
-  struct mapper_extra_data extra_data;
-  extra_data.N = N;
-  extra_data.bucket_counts = bucket_counts;
-
-  /* Collect the number of items that will end up in each bucket */
-  threadpool_map(tp, bucket_sort_mesh_key_value_pot_count_mapper,
-                 (void *)array_in, count, sizeof(struct mesh_key_value_pot),
-                 threadpool_auto_chunk_size, &extra_data);
-
+  bucket_sort_pot_run(array_in, count, N, tp, array_out, bucket_offsets);
 #ifdef SWIFT_DEBUG_CHECKS
-  size_t count_check = 0;
-  for (int i = 0; i < N; ++i) count_check += bucket_counts[i];
-  if (count_check != count) error("Bucket count is not matching");
-#endif
-
-  /* Now we can build the array of offsets (cumsum of the counts) */
-  bucket_offsets[0] = 0;
-  for (int i = 1; i < N; ++i) {
-    bucket_offsets[i] = bucket_offsets[i - 1] + bucket_counts[i - 1];
-  }
-
-  /* Remind the compiler that the array is nicely aligned */
-  swift_declare_aligned_ptr(struct mesh_key_value_pot, array_out_aligned,
-                            array_out, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(const struct mesh_key_value_pot, array_in_aligned,
-                            array_in, SWIFT_CACHE_ALIGNMENT);
-
-  /* Now, we can do the actual sorting */
-  for (size_t i = 0; i < count; ++i) {
-
-    const size_t key = array_in_aligned[i].key;
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-
-    /* Where does this element land? */
-    const size_t index = bucket_offsets[mesh_x];
-
-    /* Copy the element to its correct position */
-    memcpy(&array_out_aligned[index], &array_in_aligned[i],
-           sizeof(struct mesh_key_value_pot));
-
-    /* Move the start of this bucket by one */
-    bucket_offsets[mesh_x]++;
-  }
-
-#ifdef SWIFT_DEBUG_CHECKS
-  /* Verify that things have indeed been sorted */
-  int last_mesh_x =
-      get_xcoord_from_padded_row_major_id(array_out_aligned[0].key, N);
-
-  for (size_t i = 1; i < count; ++i) {
-    const size_t key = array_out_aligned[i].key;
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-    if (mesh_x < last_mesh_x) error("Unsorted array!");
-    last_mesh_x = mesh_x;
+  if (count > 0) {
+    int last_mesh_x = get_xcoord_from_padded_row_major_id(array_out[0].key, N);
+    for (size_t i = 1; i < count; ++i) {
+      const int mesh_x =
+          get_xcoord_from_padded_row_major_id(array_out[i].key, N);
+      if (mesh_x < last_mesh_x) error("Unsorted array!");
+      last_mesh_x = mesh_x;
+    }
   }
 #endif
-
-  /* Restore the bucket offsets to their former glory */
-  for (int i = 0; i < N; ++i) {
-    bucket_offsets[i] -= bucket_counts[i];
-  }
-
-  /* Clean up! */
-  free(bucket_counts);
 }
 
-/**
- * @brief Bucket sort of the array of mesh cells based on their cell index.
- *
- * Note the two mesh_key_value_pot arrays must be aligned on
- * SWIFT_CACHE_ALIGNMENT.
- *
- * @param array_in The unsorted array of mesh-key value pairs.
- * @param count The number of elements in the mesh-key value pair arrays.
- * @param N The number of buckets (i.e. the nr. of local top-level cells).
- * @param tp The #threadpool object.
- * @param array_out The sorted array of mesh-key value pairs (to be filled).
- */
 void bucket_sort_mesh_key_value_pot_index(
     const struct mesh_key_value_pot *array_in, const size_t count, const int N,
     struct threadpool *tp, struct mesh_key_value_pot *array_out) {
-
-  /* Create an array of bucket counts and one of offsets */
-  size_t *bucket_counts = (size_t *)malloc(N * sizeof(size_t));
-  size_t *bucket_offsets = (size_t *)malloc(N * sizeof(size_t));
-  memset(bucket_counts, 0, N * sizeof(size_t));
-
-  struct mapper_extra_data extra_data;
-  extra_data.N = N;
-  extra_data.bucket_counts = bucket_counts;
-
-  /* Collect the number of items that will end up in each bucket */
-  threadpool_map(tp, bucket_sort_mesh_key_value_pot_index_count_mapper,
-                 (void *)array_in, count, sizeof(struct mesh_key_value_pot),
-                 threadpool_auto_chunk_size, &extra_data);
-
-#ifdef SWIFT_DEBUG_CHECKS
-  size_t count_check = 0;
-  for (int i = 0; i < N; ++i) count_check += bucket_counts[i];
-  if (count_check != count) error("Bucket count is not matching");
-#endif
-
-  /* Now we can build the array of offsets (cumsum of the counts) */
-  bucket_offsets[0] = 0;
-  for (int i = 1; i < N; ++i) {
-    bucket_offsets[i] = bucket_offsets[i - 1] + bucket_counts[i - 1];
-  }
-
-  /* Remind the compiler that the array is nicely aligned */
-  swift_declare_aligned_ptr(const struct mesh_key_value_pot, array_in_aligned,
-                            array_in, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(struct mesh_key_value_pot, array_out_aligned,
-                            array_out, SWIFT_CACHE_ALIGNMENT);
-
-  /* Now, we can do the actual sorting */
-  for (size_t i = 0; i < count; ++i) {
-
-    const size_t key = array_in_aligned[i].cell_index;
-    const int cell_id = cell_index_extract_patch_index(key);
-
-    /* Where does this element land? */
-    const size_t index = bucket_offsets[cell_id];
-
-    /* Copy the element to its correct position */
-    memcpy(&array_out_aligned[index], &array_in_aligned[i],
-           sizeof(struct mesh_key_value_pot));
-
-    /* Move the start of this bucket by one */
-    bucket_offsets[cell_id]++;
-  }
-
-  /* Clean up! */
-  free(bucket_offsets);
-  free(bucket_counts);
+  bucket_sort_pot_index_run(array_in, count, N, tp, array_out, NULL);
 }

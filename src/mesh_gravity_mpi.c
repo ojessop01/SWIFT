@@ -218,14 +218,25 @@ void mpi_mesh_accumulate_gparts_to_local_patches(
 #endif
 }
 
-void mesh_patches_to_sorted_array(const struct pm_mesh_patch *local_patches,
-                                  const int nr_patches,
-                                  struct mesh_key_value_rho *array,
-                                  const size_t size) {
+struct patches_to_array_data {
+  const struct pm_mesh_patch *local_patches;
+  const size_t *patch_offsets;
+  struct mesh_key_value_rho *array;
+};
 
-  size_t count = 0;
-  for (int p = 0; p < nr_patches; ++p) {
-    const struct pm_mesh_patch *patch = &local_patches[p];
+static void mesh_patches_to_sorted_array_mapper(void *map_data, int num,
+                                                void *extra) {
+  const int *patch_ids = (const int *)map_data;
+  const struct patches_to_array_data *data =
+      (const struct patches_to_array_data *)extra;
+  const struct pm_mesh_patch *const local_patches = data->local_patches;
+  const size_t *const patch_offsets = data->patch_offsets;
+  struct mesh_key_value_rho *const array = data->array;
+
+  for (int idx = 0; idx < num; ++idx) {
+    const int p = patch_ids[idx];
+    const struct pm_mesh_patch *const patch = &local_patches[p];
+    size_t count = patch_offsets[p];
 
     /* Loop over all cells in the patch */
     for (int i = 0; i < patch->mesh_size[0]; i++) {
@@ -240,22 +251,53 @@ void mesh_patches_to_sorted_array(const struct pm_mesh_patch *local_patches,
               i + patch->mesh_min[0], j + patch->mesh_min[1],
               k + patch->mesh_min[2], patch->N);
 
-          /* Get the value */
-          const double value = patch->mesh[local_index];
-
           /* Store everything in the flattened array using
            * the global index as a key */
-          array[count].value = value;
+          array[count].value = patch->mesh[local_index];
           array[count].key = global_index;
-
           ++count;
         }
       }
     }
   }
+}
 
-  /* quick check... */
+void mesh_patches_to_sorted_array(const struct pm_mesh_patch *local_patches,
+                                  const int nr_patches,
+                                  struct mesh_key_value_rho *array,
+                                  const size_t size, struct threadpool *tp) {
+
+  if (nr_patches == 0) {
+    if (size != 0) error("Error flattening the mesh patches!");
+    return;
+  }
+
+  /* Compute per-patch output offsets so patches flatten in parallel. */
+  size_t *patch_offsets = (size_t *)malloc((size_t)nr_patches * sizeof(size_t));
+  int *patch_ids = (int *)malloc((size_t)nr_patches * sizeof(int));
+  if (patch_offsets == NULL || patch_ids == NULL)
+    error("Failed to allocate patch offset arrays.");
+
+  size_t count = 0;
+  for (int p = 0; p < nr_patches; ++p) {
+    patch_offsets[p] = count;
+    patch_ids[p] = p;
+    const struct pm_mesh_patch *patch = &local_patches[p];
+    count += (size_t)patch->mesh_size[0] * (size_t)patch->mesh_size[1] *
+             (size_t)patch->mesh_size[2];
+  }
   if (count != size) error("Error flattening the mesh patches!");
+
+  struct patches_to_array_data data;
+  data.local_patches = local_patches;
+  data.patch_offsets = patch_offsets;
+  data.array = array;
+
+  threadpool_map(tp, mesh_patches_to_sorted_array_mapper, patch_ids, nr_patches,
+                 sizeof(int), threadpool_auto_chunk_size, &data);
+
+  free(patch_ids);
+  free(patch_offsets);
 }
 
 /**
@@ -313,7 +355,7 @@ void mpi_mesh_local_patches_to_slices(const int N, const int local_n0,
    * We're going to distribute them between ranks according to their
    * x coordinate, so we later need to put them in order of destination rank. */
   mesh_patches_to_sorted_array(local_patches, nr_patches, mesh_sendbuf_unsorted,
-                               count);
+                               count, tp);
 
   if (verbose)
     message(" - Converting mesh patches to array took %.3f %s.",
@@ -550,34 +592,33 @@ size_t count_required_mesh_cells(const int N, const double fac,
   return count;
 }
 
-size_t init_required_mesh_cells(const int N, const double fac,
-                                const struct space *s,
-                                struct mesh_key_value_pot *send_cells) {
+struct init_req_cells_data {
+  int N;
+  double fac;
+  const struct space *s;
+  const size_t *cell_offsets;
+  struct mesh_key_value_pot *send_cells;
+};
 
-  const int *local_cells = s->local_cells_top;
-  const int nr_local_cells = s->nr_local_cells;
+static void init_required_mesh_cells_mapper(void *map_data, int num,
+                                            void *extra) {
+  const int *icell_ids = (const int *)map_data;
+  const struct init_req_cells_data *data =
+      (const struct init_req_cells_data *)extra;
+  const int N = data->N;
+  const double fac = data->fac;
+  const struct space *const s = data->s;
+  const int *const local_cells = s->local_cells_top;
+  const size_t *const cell_offsets = data->cell_offsets;
+  struct mesh_key_value_pot *const send_cells = data->send_cells;
 
-  size_t count = 0;
-
-  /* Loop over our local top level cells */
-  for (int icell = 0; icell < nr_local_cells; icell++) {
-
-    struct cell *cell = &(s->cells_top[local_cells[icell]]);
+  for (int idx = 0; idx < num; ++idx) {
+    const int icell = icell_ids[idx];
+    const struct cell *const cell = &(s->cells_top[local_cells[icell]]);
 
     /* Skip empty cells */
     if (cell->grav.count == 0) continue;
 
-    /* Determine range of FFT mesh cells we need for particles in this top
-       level cell. The 5 point stencil used for accelerations requires
-       2 neighbouring FFT mesh cells in each direction and for CIC
-       evaluation of the accelerations we need one extra FFT mesh cell
-       in the +ve direction.
-
-       We also have to add a small buffer to avoid problems with rounding
-
-       TODO: can we calculate exactly how big the rounding error can be?
-       Will just assume that 1% of a mesh cell is enough for now.
-    */
     int ixmin[3];
     int ixmax[3];
     for (int idim = 0; idim < 3; idim++) {
@@ -600,7 +641,7 @@ size_t init_required_mesh_cells(const int N, const double fac,
       error("Not enough bits to store local z-axis index");
 #endif
 
-    /* Add the required cells to the map */
+    size_t count = cell_offsets[icell];
     for (int i = ixmin[0]; i <= ixmax[0]; i++) {
       for (int j = ixmin[1]; j <= ixmax[1]; j++) {
         for (int k = ixmin[2]; k <= ixmax[2]; k++) {
@@ -634,26 +675,89 @@ size_t init_required_mesh_cells(const int N, const double fac,
       }
     }
   }
-
-  return count;
 }
 
-void fill_local_patches_from_mesh_cells(
-    const int N, const double fac, const struct space *s,
-    const struct mesh_key_value_pot *mesh_cells,
-    struct pm_mesh_patch *local_patches, const size_t nr_send_tot) {
+size_t init_required_mesh_cells(const int N, const double fac,
+                                const struct space *s,
+                                struct mesh_key_value_pot *send_cells,
+                                struct threadpool *tp) {
 
   const int *local_cells = s->local_cells_top;
   const int nr_local_cells = s->nr_local_cells;
-  const double dim[3] = {s->dim[0], s->dim[1], s->dim[2]};
+  if (nr_local_cells == 0) return 0;
 
-  size_t offset = 0;
+  /* Precompute per-cell offsets so each local top-level cell fills its slice
+   * of send_cells in parallel. */
+  size_t *cell_offsets =
+      (size_t *)malloc((size_t)nr_local_cells * sizeof(size_t));
+  int *icell_ids = (int *)malloc((size_t)nr_local_cells * sizeof(int));
+  if (cell_offsets == NULL || icell_ids == NULL)
+    error("Failed to allocate cell offset arrays.");
 
-  /* Loop over our local top level cells */
+  size_t count = 0;
   for (int icell = 0; icell < nr_local_cells; icell++) {
+    cell_offsets[icell] = count;
+    icell_ids[icell] = icell;
 
     const struct cell *cell = &(s->cells_top[local_cells[icell]]);
-    struct pm_mesh_patch *patch = &local_patches[icell];
+    if (cell->grav.count == 0) continue;
+
+    int ixmin[3];
+    int ixmax[3];
+    for (int idim = 0; idim < 3; idim++) {
+      const double xmin = cell->loc[idim] - 2.01 / fac;
+      const double xmax = cell->loc[idim] + cell->width[idim] + 3.01 / fac;
+      ixmin[idim] = (int)floor(xmin * fac);
+      ixmax[idim] = (int)floor(xmax * fac);
+    }
+    const size_t delta_i = (size_t)((ixmax[0] - ixmin[0]) + 1);
+    const size_t delta_j = (size_t)((ixmax[1] - ixmin[1]) + 1);
+    const size_t delta_k = (size_t)((ixmax[2] - ixmin[2]) + 1);
+    count += delta_i * delta_j * delta_k;
+  }
+
+  struct init_req_cells_data data;
+  data.N = N;
+  data.fac = fac;
+  data.s = s;
+  data.cell_offsets = cell_offsets;
+  data.send_cells = send_cells;
+
+  threadpool_map(tp, init_required_mesh_cells_mapper, icell_ids, nr_local_cells,
+                 sizeof(int), threadpool_auto_chunk_size, &data);
+
+  free(icell_ids);
+  free(cell_offsets);
+  return count;
+}
+
+struct fill_patches_data {
+  int N;
+  double fac;
+  const struct space *s;
+  const struct mesh_key_value_pot *mesh_cells;
+  struct pm_mesh_patch *local_patches;
+  const size_t *cell_offsets;
+  size_t nr_send_tot;
+};
+
+static void fill_local_patches_mapper(void *map_data, int num, void *extra) {
+  const int *icell_ids = (const int *)map_data;
+  const struct fill_patches_data *data =
+      (const struct fill_patches_data *)extra;
+  const int N = data->N;
+  const double fac = data->fac;
+  const struct space *const s = data->s;
+  const int *const local_cells = s->local_cells_top;
+  const double dim[3] = {s->dim[0], s->dim[1], s->dim[2]};
+  const struct mesh_key_value_pot *const mesh_cells = data->mesh_cells;
+  struct pm_mesh_patch *const local_patches = data->local_patches;
+  const size_t *const cell_offsets = data->cell_offsets;
+
+  for (int idx = 0; idx < num; ++idx) {
+    const int icell = icell_ids[idx];
+    const struct cell *const cell = &(s->cells_top[local_cells[icell]]);
+    struct pm_mesh_patch *const patch = &local_patches[icell];
 
     /* Skip empty cells */
     if (cell->grav.count == 0) continue;
@@ -684,8 +788,7 @@ void fill_local_patches_from_mesh_cells(
 
 #ifdef SWIFT_DEBUG_CHECKS
     int count = 0;
-    for (size_t imesh = 0; imesh < nr_send_tot; ++imesh) {
-
+    for (size_t imesh = 0; imesh < data->nr_send_tot; ++imesh) {
       const size_t cell_index = mesh_cells[imesh].cell_index;
       const int temp = cell_index_extract_patch_index(cell_index);
       if (temp == icell) ++count;
@@ -697,10 +800,11 @@ void fill_local_patches_from_mesh_cells(
           icell, count, num_cells);
 #endif
 
-    /* Now, we can start filling the mesh patch cells from the array of
-     * key-index-value tuples */
-    for (size_t imesh = offset; imesh < offset + num_cells; ++imesh) {
-
+    /* Fill this patch directly from its precomputed sorted slice */
+    const size_t offset = cell_offsets[icell];
+    const int sy = patch->mesh_size[2];
+    const int sx = patch->mesh_size[1] * sy;
+    for (size_t imesh = offset; imesh < offset + (size_t)num_cells; ++imesh) {
       const size_t cell_index = mesh_cells[imesh].cell_index;
       const double pot = mesh_cells[imesh].value;
 
@@ -718,18 +822,101 @@ void fill_local_patches_from_mesh_cells(
             icell, patch_index, cell_index, i, j, k, imesh, temp);
 #endif
 
-      /* Flatten out the i,j,k index */
-      const int local_index = i * (patch->mesh_size[1] * patch->mesh_size[2]) +
-                              j * patch->mesh_size[2] + k;
-
-      /* Store the potential */
-      patch->mesh[local_index] = pot;
+      patch->mesh[i * sx + j * sy + k] = pot;
     }
-
-    /* Move to the next cell */
-    offset += num_cells;
   }
 }
+
+void fill_local_patches_from_mesh_cells(
+    const int N, const double fac, const struct space *s,
+    const struct mesh_key_value_pot *mesh_cells,
+    struct pm_mesh_patch *local_patches, const size_t nr_send_tot,
+    struct threadpool *tp) {
+
+  const int *local_cells = s->local_cells_top;
+  const int nr_local_cells = s->nr_local_cells;
+  if (nr_local_cells == 0) return;
+
+  size_t *cell_offsets =
+      (size_t *)malloc((size_t)nr_local_cells * sizeof(size_t));
+  int *icell_ids = (int *)malloc((size_t)nr_local_cells * sizeof(int));
+  if (cell_offsets == NULL || icell_ids == NULL)
+    error("Failed to allocate patch offset arrays.");
+
+  size_t offset = 0;
+  for (int icell = 0; icell < nr_local_cells; icell++) {
+    cell_offsets[icell] = offset;
+    icell_ids[icell] = icell;
+
+    const struct cell *cell = &(s->cells_top[local_cells[icell]]);
+    if (cell->grav.count == 0) continue;
+
+    size_t num_cells = 1;
+    for (int i = 0; i < 3; i++) {
+      const double xmin = cell->loc[i] - 2.01 / fac;
+      const double xmax = cell->loc[i] + cell->width[i] + 3.01 / fac;
+      const int lo = (int)floor(xmin * fac);
+      const int hi = (int)floor(xmax * fac);
+      num_cells *= (size_t)(hi - lo + 1);
+    }
+    offset += num_cells;
+  }
+
+  struct fill_patches_data data;
+  data.N = N;
+  data.fac = fac;
+  data.s = s;
+  data.mesh_cells = mesh_cells;
+  data.local_patches = local_patches;
+  data.cell_offsets = cell_offsets;
+  data.nr_send_tot = nr_send_tot;
+
+  threadpool_map(tp, fill_local_patches_mapper, icell_ids, nr_local_cells,
+                 sizeof(int), threadpool_auto_chunk_size, &data);
+
+  free(icell_ids);
+  free(cell_offsets);
+}
+
+#if defined(WITH_MPI) && defined(HAVE_MPI_FFTW)
+struct lookup_potential_data {
+  int N;
+  int local_0_start;
+  int local_n0;
+  const double *potential_slice;
+};
+
+static void lookup_potential_mapper(void *map_data, int num, void *extra) {
+  struct mesh_key_value_pot *recv_cells = (struct mesh_key_value_pot *)map_data;
+  const struct lookup_potential_data *data =
+      (const struct lookup_potential_data *)extra;
+  const int N = data->N;
+  const int local_0_start = data->local_0_start;
+  const double *const potential_slice = data->potential_slice;
+#ifdef SWIFT_DEBUG_CHECKS
+  const int local_n0 = data->local_n0;
+  const size_t cells_in_slab = ((size_t)N) * (size_t)(2 * (N / 2 + 1));
+  const size_t first_local_id = (size_t)local_0_start * cells_in_slab;
+  const size_t num_local_ids = (size_t)local_n0 * cells_in_slab;
+#endif
+
+  for (int i = 0; i < num; ++i) {
+#ifdef SWIFT_DEBUG_CHECKS
+    if (recv_cells[i].key < first_local_id ||
+        recv_cells[i].key >= first_local_id + num_local_ids) {
+      error("Requested potential mesh cell ID is out of range");
+    }
+#endif
+    const size_t local_id =
+        get_index_in_local_slice(recv_cells[i].key, N, local_0_start);
+#ifdef SWIFT_DEBUG_CHECKS
+    if (local_id >= num_local_ids)
+      error("Local potential mesh cell ID is out of range");
+#endif
+    recv_cells[i].value = potential_slice[local_id];
+  }
+}
+#endif
 
 /**
  * @brief Retrieve the potential in the mesh cells we need to
@@ -783,7 +970,7 @@ void mpi_mesh_fetch_potential(const int N, const double fac,
 
   /* Initialise the mesh cells we will request */
   const size_t check_count =
-      init_required_mesh_cells(N, fac, s, send_cells_unsorted);
+      init_required_mesh_cells(N, fac, s, send_cells_unsorted, tp);
 
   if (nr_send_tot != check_count)
     error("Count and initialisation incompatible!");
@@ -913,25 +1100,16 @@ void mpi_mesh_fetch_potential(const int N, const double fac,
 
   tic = getticks();
 
-  /* Look up potential in the requested cells */
-  for (size_t i = 0; i < nr_recv_tot; i++) {
-#ifdef SWIFT_DEBUG_CHECKS
-    const size_t cells_in_slab = ((size_t)N) * (2 * (N / 2 + 1));
-    const size_t first_local_id = local_0_start * cells_in_slab;
-    const size_t num_local_ids = local_n0 * cells_in_slab;
-    if (recv_cells[i].key < first_local_id ||
-        recv_cells[i].key >= first_local_id + num_local_ids) {
-      error("Requested potential mesh cell ID is out of range");
-    }
-#endif
-    const size_t local_id =
-        get_index_in_local_slice(recv_cells[i].key, N, local_0_start);
-#ifdef SWIFT_DEBUG_CHECKS
-    const size_t Ns = N;
-    if (local_id >= Ns * (2 * (Ns / 2 + 1)) * local_n0)
-      error("Local potential mesh cell ID is out of range");
-#endif
-    recv_cells[i].value = potential_slice[local_id];
+  /* Look up potential in the requested cells in parallel */
+  if (nr_recv_tot > 0) {
+    struct lookup_potential_data ldata;
+    ldata.N = N;
+    ldata.local_0_start = local_0_start;
+    ldata.local_n0 = local_n0;
+    ldata.potential_slice = potential_slice;
+    threadpool_map(tp, lookup_potential_mapper, recv_cells, nr_recv_tot,
+                   sizeof(struct mesh_key_value_pot),
+                   threadpool_auto_chunk_size, &ldata);
   }
 
   if (verbose)
@@ -979,7 +1157,7 @@ void mpi_mesh_fetch_potential(const int N, const double fac,
 
   /* Initialise the local patches with the data we just received */
   fill_local_patches_from_mesh_cells(N, fac, s, send_cells_sorted,
-                                     local_patches, nr_send_tot);
+                                     local_patches, nr_send_tot, tp);
 
   if (verbose)
     message(" - Filling the local patches took %.3f %s.",
@@ -1033,50 +1211,93 @@ void mesh_patch_to_gparts_CIC(struct gpart *gp,
 #endif
 #endif
 
-  /* Some local accumulators */
-  double p = 0.;
-  double a[3] = {0.};
-
   /* Get coordinates within the mesh patch */
   const int ii = i - patch->mesh_min[0];
   const int jj = j - patch->mesh_min[1];
   const int kk = k - patch->mesh_min[2];
 
-  /* Simple CIC for the potential itself */
-  p += pm_mesh_patch_CIC_get(patch, ii, jj, kk, tx, ty, tz, dx, dy, dz);
+#ifdef SWIFT_DEBUG_CHECKS
+  if (ii - 2 < 0 || ii + 3 >= patch->mesh_size[0])
+    error("Coordinate in local mesh out of range!");
+  if (jj - 2 < 0 || jj + 3 >= patch->mesh_size[1])
+    error("Coordinate in local mesh out of range!");
+  if (kk - 2 < 0 || kk + 3 >= patch->mesh_size[2])
+    error("Coordinate in local mesh out of range!");
+#endif
 
-  /* 5-point stencil along each axis for the accelerations */
-  a[0] += (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii + 2, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] -= (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii + 1, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] += (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii - 1, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] -= (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii - 2, jj, kk, tx, ty, tz, dx, dy, dz);
+  /* Fold the 4th-order finite-difference stencil into the 1D CIC weights
+   * along each axis (6 taps at offsets -2..+3) and contract the 56-node cross
+   * stencil directly on the contiguous patch without 13 separate CIC calls. */
+  const double wx[6] = {
+      -(1. / 12.) * tx, (2. / 3.) * tx - (1. / 12.) * dx, (2. / 3.) * dx,
+      -(2. / 3.) * tx,  (1. / 12.) * tx - (2. / 3.) * dx, (1. / 12.) * dx};
+  const double wy[6] = {
+      -(1. / 12.) * ty, (2. / 3.) * ty - (1. / 12.) * dy, (2. / 3.) * dy,
+      -(2. / 3.) * ty,  (1. / 12.) * ty - (2. / 3.) * dy, (1. / 12.) * dy};
+  const double wz[6] = {
+      -(1. / 12.) * tz, (2. / 3.) * tz - (1. / 12.) * dz, (2. / 3.) * dz,
+      -(2. / 3.) * tz,  (1. / 12.) * tz - (2. / 3.) * dz, (1. / 12.) * dz};
+  const double w0[2] = {tx, dx};
+  const double w1[2] = {ty, dy};
 
-  a[1] += (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj + 2, kk, tx, ty, tz, dx, dy, dz);
-  a[1] -= (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj + 1, kk, tx, ty, tz, dx, dy, dz);
-  a[1] += (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj - 1, kk, tx, ty, tz, dx, dy, dz);
-  a[1] -= (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj - 2, kk, tx, ty, tz, dx, dy, dz);
+  swift_declare_aligned_ptr(const double, mesh, patch->mesh,
+                            SWIFT_CACHE_ALIGNMENT);
+  const size_t sy = (size_t)patch->mesh_size[2];
+  const size_t sx = (size_t)patch->mesh_size[1] * sy;
+  const double *const base =
+      mesh + (size_t)(ii - 2) * sx + (size_t)(jj - 2) * sy + (size_t)(kk - 2);
 
-  a[2] += (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj, kk + 2, tx, ty, tz, dx, dy, dz);
-  a[2] -= (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj, kk + 1, tx, ty, tz, dx, dy, dz);
-  a[2] += (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj, kk - 1, tx, ty, tz, dx, dy, dz);
-  a[2] -= (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj, kk - 2, tx, ty, tz, dx, dy, dz);
+  double Rc[6] = {0., 0., 0., 0., 0., 0.};
+  double Rx[2] = {0., 0.};
+  double Ry[2] = {0., 0.};
+
+  /* Core 2x2 z-pencils (offsets 2..3 in x and y, contiguous 6 nodes in z) */
+  for (int ix = 2; ix < 4; ++ix) {
+    for (int iy = 2; iy < 4; ++iy) {
+      const double *const z = base + (size_t)ix * sx + (size_t)iy * sy;
+      const double c_core = w0[ix - 2] * w1[iy - 2];
+      const double c_x = wx[ix] * w1[iy - 2];
+      const double c_y = w0[ix - 2] * wy[iy];
+      for (int iz = 0; iz < 6; ++iz) Rc[iz] += c_core * z[iz];
+      Rx[0] += c_x * z[2];
+      Rx[1] += c_x * z[3];
+      Ry[0] += c_y * z[2];
+      Ry[1] += c_y * z[3];
+    }
+  }
+
+  /* x-wings and y-wings (only z offsets 2 and 3 needed) */
+  static const int wings[4] = {0, 1, 4, 5};
+  for (int wi = 0; wi < 4; ++wi) {
+    const int ix = wings[wi];
+    for (int iy = 2; iy < 4; ++iy) {
+      const double *const z = base + (size_t)ix * sx + (size_t)iy * sy;
+      const double c_x = wx[ix] * w1[iy - 2];
+      Rx[0] += c_x * z[2];
+      Rx[1] += c_x * z[3];
+    }
+  }
+
+  for (int ix = 2; ix < 4; ++ix) {
+    for (int wj = 0; wj < 4; ++wj) {
+      const int iy = wings[wj];
+      const double *const z = base + (size_t)ix * sx + (size_t)iy * sy;
+      const double c_y = w0[ix - 2] * wy[iy];
+      Ry[0] += c_y * z[2];
+      Ry[1] += c_y * z[3];
+    }
+  }
+
+  const double p = tz * Rc[2] + dz * Rc[3];
+  const double ax = tz * Rx[0] + dz * Rx[1];
+  const double ay = tz * Ry[0] + dz * Ry[1];
+  double az = 0.;
+  for (int iz = 0; iz < 6; ++iz) az += wz[iz] * Rc[iz];
 
   /* Store things back */
-  gp->a_grav_mesh[0] = fac * a[0];
-  gp->a_grav_mesh[1] = fac * a[1];
-  gp->a_grav_mesh[2] = fac * a[2];
+  gp->a_grav_mesh[0] = fac * ax;
+  gp->a_grav_mesh[1] = fac * ay;
+  gp->a_grav_mesh[2] = fac * az;
   gravity_add_comoving_mesh_potential(gp, p);
 }
 #endif
