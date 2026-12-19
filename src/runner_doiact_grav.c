@@ -702,6 +702,69 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
 }
 
 /**
+ * @brief Second pass over a cached leaf to add the softened (r2 < h2) P2P
+ * contributions skipped by the unsoftened main loop.
+ *
+ * Called only for target particles that had at least one softened source in
+ * the main pass, keeping 1/h and the softening kernel out of the hot loop.
+ */
+__attribute__((always_inline)) static INLINE void runner_grav_pp_softened_pass(
+    struct gravity_cache *restrict cj_cache, const int gcount_padded_j,
+    const float x_i, const float y_i, const float z_i, const float h_i,
+    const int self_pid, const int wrap, const float dim[3], const int truncated,
+    const float r_s_inv, float *restrict a_x, float *restrict a_y,
+    float *restrict a_z, float *restrict pot) {
+
+  float ax = 0.f, ay = 0.f, az = 0.f, p = 0.f;
+
+  swift_align_information(float, cj_cache->x, SWIFT_CACHE_ALIGNMENT);
+  swift_align_information(float, cj_cache->y, SWIFT_CACHE_ALIGNMENT);
+  swift_align_information(float, cj_cache->z, SWIFT_CACHE_ALIGNMENT);
+  swift_align_information(float, cj_cache->m, SWIFT_CACHE_ALIGNMENT);
+  swift_align_information(float, cj_cache->epsilon, SWIFT_CACHE_ALIGNMENT);
+  swift_assume_size(gcount_padded_j, VEC_SIZE);
+
+  for (int pjd = 0; pjd < gcount_padded_j; pjd++) {
+    float dx = cj_cache->x[pjd] - x_i;
+    float dy = cj_cache->y[pjd] - y_i;
+    float dz = cj_cache->z[pjd] - z_i;
+    if (wrap) {
+      dx = nearestf(dx, dim[0]);
+      dy = nearestf(dy, dim[1]);
+      dz = nearestf(dz, dim[2]);
+    }
+    const float r2 = dx * dx + dy * dy + dz * dz;
+    const float h = max(h_i, cj_cache->epsilon[pjd]);
+    const float h2 = h * h;
+    const float h_inv = 1.f / h;
+    const float h_inv_3 = h_inv * h_inv * h_inv;
+    const float mass_j = cj_cache->m[pjd];
+
+    float f_ij, pot_ij;
+    if (truncated) {
+      runner_iact_grav_pp_truncated(r2, h2, h_inv, h_inv_3, mass_j, r_s_inv,
+                                    &f_ij, &pot_ij);
+    } else {
+      runner_iact_grav_pp_full(r2, h2, h_inv, h_inv_3, mass_j, &f_ij, &pot_ij);
+    }
+
+    const int soft = (r2 < h2) & (pjd != self_pid);
+    f_ij = soft ? f_ij : 0.f;
+    pot_ij = soft ? pot_ij : 0.f;
+
+    ax += f_ij * dx;
+    ay += f_ij * dy;
+    az += f_ij * dz;
+    p += pot_ij;
+  }
+
+  *a_x += ax;
+  *a_y += ay;
+  *a_z += az;
+  *pot += p;
+}
+
+/**
  * @brief Compute the non-truncated gravity interactions between all particles
  * of a cell and the particles of the other cell.
  *
@@ -728,7 +791,7 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
 static INLINE void runner_dopair_grav_pp_full(
     struct gravity_cache *restrict ci_cache,
     struct gravity_cache *restrict cj_cache, const int gcount_i,
-    const int gcount_j, const int gcount_padded_j, const int periodic,
+    const int gcount_j, const int gcount_padded_j, const int wrap,
     const float dim[3], const struct engine *restrict e,
     struct gpart *restrict gparts_i, const struct gpart *restrict gparts_j,
     const struct gpart_foreign *restrict gparts_foreign_j,
@@ -755,6 +818,7 @@ static INLINE void runner_dopair_grav_pp_full(
 
     /* Local accumulators for the acceleration and potential */
     float a_x = 0.f, a_y = 0.f, a_z = 0.f, pot = 0.f;
+    int num_soft = 0;
 
     /* Make the compiler understand we are in happy vectorization land */
     swift_align_information(float, cj_cache->x, SWIFT_CACHE_ALIGNMENT);
@@ -779,8 +843,8 @@ static INLINE void runner_dopair_grav_pp_full(
       float dy = y_j - y_i;
       float dz = z_j - z_i;
 
-      /* Correct for periodic BCs */
-      if (periodic) {
+      /* Correct for periodic BCs (only when not pre-shifted) */
+      if (wrap) {
         dx = nearestf(dx, dim[0]);
         dy = nearestf(dy, dim[1]);
         dz = nearestf(dz, dim[2]);
@@ -791,8 +855,8 @@ static INLINE void runner_dopair_grav_pp_full(
       /* Pick the maximal softening length of i and j */
       const float h = max(h_i, h_j);
       const float h2 = h * h;
-      const float h_inv = 1.f / h;
-      const float h_inv_3 = h_inv * h_inv * h_inv;
+      const int soft = (r2 < h2);
+      num_soft += soft;
 
 #ifdef SWIFT_DEBUG_CHECKS
       if (!foreign_j && gparts_j[pjd].time_bin == time_bin_not_created &&
@@ -845,9 +909,10 @@ static INLINE void runner_dopair_grav_pp_full(
         error("Adding forces to an un-initialised gpart.");
 #endif
 
-      /* Interact! */
-      float f_ij, pot_ij;
-      runner_iact_grav_pp_full(r2, h2, h_inv, h_inv_3, mass_j, &f_ij, &pot_ij);
+      /* Newtonian interaction; softened pairs are deferred to pass 2 */
+      const float r_inv = 1.f / sqrtf(r2 + FLT_MIN);
+      const float f_ij = soft ? 0.f : mass_j * r_inv * r_inv * r_inv;
+      const float pot_ij = soft ? 0.f : -mass_j * r_inv;
 
       /* Store it back */
       a_x += f_ij * dx;
@@ -871,6 +936,12 @@ static INLINE void runner_dopair_grav_pp_full(
         accumulate_inc_ll(&gparts_i[pid].num_interacted_p2p);
 #endif
     }
+
+    if (num_soft > 0)
+      runner_grav_pp_softened_pass(cj_cache, gcount_padded_j, x_i, y_i, z_i,
+                                   h_i, /*self_pid=*/-1, wrap, dim,
+                                   /*truncated=*/0, /*r_s_inv=*/0.f, &a_x, &a_y,
+                                   &a_z, &pot);
 
     /* Store everything back in cache */
     ci_cache->a_x[pid] += a_x;
@@ -915,8 +986,8 @@ static INLINE void runner_dopair_grav_pp_full(
 static INLINE void runner_dopair_grav_pp_truncated(
     struct gravity_cache *restrict ci_cache,
     struct gravity_cache *restrict cj_cache, const int gcount_i,
-    const int gcount_j, const int gcount_padded_j, const float dim[3],
-    const float r_s_inv, const struct engine *restrict e,
+    const int gcount_j, const int gcount_padded_j, const int wrap,
+    const float dim[3], const float r_s_inv, const struct engine *restrict e,
     struct gpart *restrict gparts_i, const struct gpart *restrict gparts_j,
     const struct gpart_foreign *restrict gparts_foreign_j,
     const int foreign_j) {
@@ -947,6 +1018,7 @@ static INLINE void runner_dopair_grav_pp_truncated(
 
     /* Local accumulators for the acceleration and potential */
     float a_x = 0.f, a_y = 0.f, a_z = 0.f, pot = 0.f;
+    int num_soft = 0;
 
     /* Make the compiler understand we are in happy vectorization land */
     swift_align_information(float, cj_cache->x, SWIFT_CACHE_ALIGNMENT);
@@ -971,18 +1043,20 @@ static INLINE void runner_dopair_grav_pp_truncated(
       float dy = y_j - y_i;
       float dz = z_j - z_i;
 
-      /* Correct for periodic BCs */
-      dx = nearestf(dx, dim[0]);
-      dy = nearestf(dy, dim[1]);
-      dz = nearestf(dz, dim[2]);
+      /* Correct for periodic BCs (only when not pre-shifted) */
+      if (wrap) {
+        dx = nearestf(dx, dim[0]);
+        dy = nearestf(dy, dim[1]);
+        dz = nearestf(dz, dim[2]);
+      }
 
       const float r2 = dx * dx + dy * dy + dz * dz;
 
       /* Pick the maximal softening length of i and j */
       const float h = max(h_i, h_j);
       const float h2 = h * h;
-      const float h_inv = 1.f / h;
-      const float h_inv_3 = h_inv * h_inv * h_inv;
+      const int soft = (r2 < h2);
+      num_soft += soft;
 
 #ifdef SWIFT_DEBUG_CHECKS
       /* The gravity_cache are sometimes allocated with more
@@ -1037,10 +1111,14 @@ static INLINE void runner_dopair_grav_pp_truncated(
         error("Adding forces to an un-initialised gpart.");
 #endif
 
-      /* Interact! */
-      float f_ij, pot_ij;
-      runner_iact_grav_pp_truncated(r2, h2, h_inv, h_inv_3, mass_j, r_s_inv,
-                                    &f_ij, &pot_ij);
+      /* Truncated Newtonian interaction; softened pairs deferred to pass 2 */
+      const float r_inv = 1.f / sqrtf(r2 + FLT_MIN);
+      const float r = r2 * r_inv;
+      float corr_f_lr, corr_pot_lr;
+      kernel_long_grav_eval(r * r_s_inv, &corr_f_lr, &corr_pot_lr);
+      const float f_ij =
+          soft ? 0.f : mass_j * r_inv * r_inv * r_inv * corr_f_lr;
+      const float pot_ij = soft ? 0.f : -mass_j * r_inv * corr_pot_lr;
 
       /* Store it back */
       a_x += f_ij * dx;
@@ -1064,6 +1142,12 @@ static INLINE void runner_dopair_grav_pp_truncated(
         accumulate_inc_ll(&gparts_i[pid].num_interacted_p2p);
 #endif
     }
+
+    if (num_soft > 0)
+      runner_grav_pp_softened_pass(cj_cache, gcount_padded_j, x_i, y_i, z_i,
+                                   h_i, /*self_pid=*/-1, wrap, dim,
+                                   /*truncated=*/1, r_s_inv, &a_x, &a_y, &a_z,
+                                   &pot);
 
     /* Store everything back in cache */
     ci_cache->a_x[pid] += a_x;
@@ -1431,13 +1515,36 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
   struct gravity_cache *const ci_cache = &r->ci_gravity_cache;
   struct gravity_cache *const cj_cache = &r->cj_gravity_cache;
 
-  /* Shift to apply to the particles in each cell */
-  const double shift_i[3] = {0., 0., 0.};
-  const double shift_j[3] = {0., 0., 0.};
-
-  /* Recover the multipole info and shift the CoM locations */
+  /* Recover the multipole info */
   const float rmax_i = ci->grav.multipole->r_max;
   const float rmax_j = cj->grav.multipole->r_max;
+
+  /* Express both caches relative to ci's CoM (better float precision) and, in
+   * periodic runs, fold cj's periodic image into shift_j when all pairs lie
+   * well within half a box so the P2P loops need no per-pair nearestf(). */
+  double shift_i[3], shift_j[3];
+  int wrap = periodic;
+  for (int k = 0; k < 3; ++k) {
+    shift_i[k] = ci->grav.multipole->CoM[k];
+    shift_j[k] = shift_i[k];
+  }
+  if (periodic) {
+    const double reach = (double)rmax_i + (double)rmax_j;
+    double image[3];
+    int safe = 1;
+    for (int k = 0; k < 3; ++k) {
+      const double d = cj->grav.multipole->CoM[k] - ci->grav.multipole->CoM[k];
+      const double d_wrapped = nearest(d, e->mesh->dim[k]);
+      image[k] = d - d_wrapped;
+      if (fabs(d_wrapped) + reach >= 0.25 * e->mesh->dim[k]) safe = 0;
+    }
+    if (safe) {
+      for (int k = 0; k < 3; ++k) shift_j[k] += image[k];
+      wrap = 0;
+    }
+  }
+
+  /* Shift the CoM locations */
   const struct multipole *multi_i = &ci->grav.multipole->m_pole;
   const struct multipole *multi_j = &cj->grav.multipole->m_pole;
   const float CoM_i[3] = {(float)(ci->grav.multipole->CoM[0] - shift_i[0]),
@@ -1489,10 +1596,10 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
     if (ci_active) {
 
       /* First the P2P */
-      runner_dopair_grav_pp_full(
-          ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, periodic,
-          dim, e, ci->grav.parts, cj->grav.parts, cj->grav.parts_foreign,
-          cj->nodeID != e->nodeID);
+      runner_dopair_grav_pp_full(ci_cache, cj_cache, gcount_i, gcount_j,
+                                 gcount_padded_j, wrap, dim, e, ci->grav.parts,
+                                 cj->grav.parts, cj->grav.parts_foreign,
+                                 cj->nodeID != e->nodeID);
 
       /* Then the M2P */
       if (allow_multipole_j)
@@ -1503,10 +1610,10 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
     if (cj_active && symmetric) {
 
       /* First the P2P */
-      runner_dopair_grav_pp_full(
-          cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, periodic,
-          dim, e, cj->grav.parts, ci->grav.parts, ci->grav.parts_foreign,
-          ci->nodeID != e->nodeID);
+      runner_dopair_grav_pp_full(cj_cache, ci_cache, gcount_j, gcount_i,
+                                 gcount_padded_i, wrap, dim, e, cj->grav.parts,
+                                 ci->grav.parts, ci->grav.parts_foreign,
+                                 ci->nodeID != e->nodeID);
 
       /* Then the M2P */
       if (allow_multipole_i)
@@ -1541,7 +1648,7 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
 
         /* First the (truncated) P2P */
         runner_dopair_grav_pp_truncated(
-            ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, dim,
+            ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, wrap, dim,
             r_s_inv, e, ci->grav.parts, cj->grav.parts, cj->grav.parts_foreign,
             cj->nodeID != e->nodeID);
 
@@ -1555,7 +1662,7 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
 
         /* First the (truncated) P2P */
         runner_dopair_grav_pp_truncated(
-            cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, dim,
+            cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, wrap, dim,
             r_s_inv, e, cj->grav.parts, ci->grav.parts, ci->grav.parts_foreign,
             ci->nodeID != e->nodeID);
 
@@ -1575,8 +1682,8 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
 
         /* First the (Newtonian) P2P */
         runner_dopair_grav_pp_full(
-            ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, periodic,
-            dim, e, ci->grav.parts, cj->grav.parts, cj->grav.parts_foreign,
+            ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, wrap, dim,
+            e, ci->grav.parts, cj->grav.parts, cj->grav.parts_foreign,
             cj->nodeID != e->nodeID);
 
         /* Then the M2P */
@@ -1589,8 +1696,8 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
 
         /* First the (Newtonian) P2P */
         runner_dopair_grav_pp_full(
-            cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, periodic,
-            dim, e, cj->grav.parts, ci->grav.parts, ci->grav.parts_foreign,
+            cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, wrap, dim,
+            e, cj->grav.parts, ci->grav.parts, ci->grav.parts_foreign,
             ci->nodeID != e->nodeID);
 
         /* Then the M2P */
@@ -1701,9 +1808,10 @@ void runner_dopair_grav_pp_no_cache(struct runner *r, struct cell *restrict ci,
  * @param e The #engine (for debugging checks only).
  * @param gparts The #gpart in the cell (for debugging checks only).
  */
-static INLINE void runner_doself_grav_pp_full(
+__attribute__((always_inline)) static INLINE void runner_doself_grav_pp_full(
     struct gravity_cache *restrict ci_cache, const int gcount,
-    const int gcount_padded, const struct engine *e, struct gpart *gparts) {
+    const int gcount_padded, const int single_pass, const struct engine *e,
+    struct gpart *gparts) {
 
   /* Loop over all particles in ci... */
   for (int pid = 0; pid < gcount; pid++) {
@@ -1718,6 +1826,7 @@ static INLINE void runner_doself_grav_pp_full(
 
     /* Local accumulators for the acceleration */
     float a_x = 0.f, a_y = 0.f, a_z = 0.f, pot = 0.f;
+    int num_soft = 0;
 
     /* Make the compiler understand we are in happy vectorization land */
     swift_align_information(float, ci_cache->x, SWIFT_CACHE_ALIGNMENT);
@@ -1730,8 +1839,10 @@ static INLINE void runner_doself_grav_pp_full(
     /* Loop over every other particle in the cell. */
     for (int pjd = 0; pjd < gcount_padded; pjd++) {
 
-      /* No self interaction */
-      if (pid == pjd) continue;
+      /* Skip self interaction in single-pass mode; mask in two-pass mode
+       * so the num_soft reduction stays vectorised. */
+      if (single_pass && pid == pjd) continue;
+      const int not_self = (pid != pjd);
 
       /* Get info about j */
       const float x_j = ci_cache->x[pjd];
@@ -1750,8 +1861,8 @@ static INLINE void runner_doself_grav_pp_full(
       /* Pick the maximal softening length of i and j */
       const float h = max(h_i, h_j);
       const float h2 = h * h;
-      const float h_inv = 1.f / h;
-      const float h_inv_3 = h_inv * h_inv * h_inv;
+      const int soft = (r2 < h2) & not_self;
+      num_soft += soft;
 
 #ifdef SWIFT_DEBUG_CHECKS
       /* The gravity_cache are sometimes allocated with more
@@ -1788,9 +1899,17 @@ static INLINE void runner_doself_grav_pp_full(
         error("Adding forces to an un-initialised gpart.");
 #endif
 
-      /* Interact! */
       float f_ij, pot_ij;
-      runner_iact_grav_pp_full(r2, h2, h_inv, h_inv_3, mass_j, &f_ij, &pot_ij);
+      if (single_pass) {
+        const float h_inv = 1.f / h;
+        runner_iact_grav_pp_full(r2, h2, h_inv, h_inv * h_inv * h_inv, mass_j,
+                                 &f_ij, &pot_ij);
+      } else {
+        const float r_inv = 1.f / sqrtf(r2 + FLT_MIN);
+        const int newtonian = (r2 >= h2) & not_self;
+        f_ij = newtonian ? mass_j * r_inv * r_inv * r_inv : 0.f;
+        pot_ij = newtonian ? -mass_j * r_inv : 0.f;
+      }
 
       /* Store it back */
       a_x += f_ij * dx;
@@ -1800,16 +1919,22 @@ static INLINE void runner_doself_grav_pp_full(
 
 #ifdef SWIFT_DEBUG_CHECKS
       /* Update the interaction counter if it's not a padded gpart */
-      if (pjd < gcount && !gpart_is_inhibited(&gparts[pjd], e))
+      if (pjd < gcount && not_self && !gpart_is_inhibited(&gparts[pjd], e))
         accumulate_inc_ll(&gparts[pid].num_interacted);
 #endif
 
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
       /* Update the P2P interaction counter if it's not a padded gpart */
-      if (pjd < gcount && !gpart_is_inhibited(&gparts[pjd], e))
+      if (pjd < gcount && not_self && !gpart_is_inhibited(&gparts[pjd], e))
         accumulate_inc_ll(&gparts[pid].num_interacted_p2p);
 #endif
     }
+
+    if (!single_pass && num_soft > 0)
+      runner_grav_pp_softened_pass(ci_cache, gcount_padded, x_i, y_i, z_i, h_i,
+                                   /*self_pid=*/pid, /*wrap=*/0, NULL,
+                                   /*truncated=*/0, /*r_s_inv=*/0.f, &a_x, &a_y,
+                                   &a_z, &pot);
 
     /* Store everything back in cache */
     ci_cache->a_x[pid] += a_x;
@@ -1843,10 +1968,11 @@ static INLINE void runner_doself_grav_pp_full(
  * @param e The #engine (for debugging checks only).
  * @param gparts The #gpart in the cell (for debugging checks only).
  */
-static INLINE void runner_doself_grav_pp_truncated(
-    struct gravity_cache *restrict ci_cache, const int gcount,
-    const int gcount_padded, const float r_s_inv, const struct engine *e,
-    struct gpart *gparts) {
+__attribute__((always_inline)) static INLINE void
+runner_doself_grav_pp_truncated(struct gravity_cache *restrict ci_cache,
+                                const int gcount, const int gcount_padded,
+                                const int single_pass, const float r_s_inv,
+                                const struct engine *e, struct gpart *gparts) {
 
 #ifdef SWIFT_DEBUG_CHECKS
   if (!e->s->periodic)
@@ -1866,6 +1992,7 @@ static INLINE void runner_doself_grav_pp_truncated(
 
     /* Local accumulators for the acceleration and potential */
     float a_x = 0.f, a_y = 0.f, a_z = 0.f, pot = 0.f;
+    int num_soft = 0;
 
     /* Make the compiler understand we are in happy vectorization land */
     swift_align_information(float, ci_cache->x, SWIFT_CACHE_ALIGNMENT);
@@ -1878,8 +2005,10 @@ static INLINE void runner_doself_grav_pp_truncated(
     /* Loop over every other particle in the cell. */
     for (int pjd = 0; pjd < gcount_padded; pjd++) {
 
-      /* No self interaction */
-      if (pid == pjd) continue;
+      /* Skip self interaction in single-pass mode; mask in two-pass mode
+       * so the num_soft reduction stays vectorised. */
+      if (single_pass && pid == pjd) continue;
+      const int not_self = (pid != pjd);
 
       /* Get info about j */
       const float x_j = ci_cache->x[pjd];
@@ -1899,8 +2028,8 @@ static INLINE void runner_doself_grav_pp_truncated(
       /* Pick the maximal softening length of i and j */
       const float h = max(h_i, h_j);
       const float h2 = h * h;
-      const float h_inv = 1.f / h;
-      const float h_inv_3 = h_inv * h_inv * h_inv;
+      const int soft = (r2 < h2) & not_self;
+      num_soft += soft;
 
 #ifdef SWIFT_DEBUG_CHECKS
       /* The gravity_cache are sometimes allocated with more
@@ -1937,10 +2066,20 @@ static INLINE void runner_doself_grav_pp_truncated(
         error("Adding forces to an un-initialised gpart.");
 #endif
 
-      /* Interact! */
       float f_ij, pot_ij;
-      runner_iact_grav_pp_truncated(r2, h2, h_inv, h_inv_3, mass_j, r_s_inv,
-                                    &f_ij, &pot_ij);
+      if (single_pass) {
+        const float h_inv = 1.f / h;
+        runner_iact_grav_pp_truncated(r2, h2, h_inv, h_inv * h_inv * h_inv,
+                                      mass_j, r_s_inv, &f_ij, &pot_ij);
+      } else {
+        const float r_inv = 1.f / sqrtf(r2 + FLT_MIN);
+        const float r = r2 * r_inv;
+        float corr_f_lr, corr_pot_lr;
+        kernel_long_grav_eval(r * r_s_inv, &corr_f_lr, &corr_pot_lr);
+        const int newtonian = (r2 >= h2) & not_self;
+        f_ij = newtonian ? mass_j * r_inv * r_inv * r_inv * corr_f_lr : 0.f;
+        pot_ij = newtonian ? -mass_j * r_inv * corr_pot_lr : 0.f;
+      }
 
       /* Store it back */
       a_x += f_ij * dx;
@@ -1950,16 +2089,22 @@ static INLINE void runner_doself_grav_pp_truncated(
 
 #ifdef SWIFT_DEBUG_CHECKS
       /* Update the interaction counter if it's not a padded gpart */
-      if (pjd < gcount && !gpart_is_inhibited(&gparts[pjd], e))
+      if (pjd < gcount && not_self && !gpart_is_inhibited(&gparts[pjd], e))
         accumulate_inc_ll(&gparts[pid].num_interacted);
 #endif
 
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
       /* Update the P2P interaction counter if it's not a padded gpart */
-      if (pjd < gcount && !gpart_is_inhibited(&gparts[pjd], e))
+      if (pjd < gcount && not_self && !gpart_is_inhibited(&gparts[pjd], e))
         accumulate_inc_ll(&gparts[pid].num_interacted_p2p);
 #endif
     }
+
+    if (!single_pass && num_soft > 0)
+      runner_grav_pp_softened_pass(ci_cache, gcount_padded, x_i, y_i, z_i, h_i,
+                                   /*self_pid=*/pid, /*wrap=*/0, NULL,
+                                   /*truncated=*/1, r_s_inv, &a_x, &a_y, &a_z,
+                                   &pot);
 
     /* Store everything back in cache */
     ci_cache->a_x[pid] += a_x;
@@ -2030,31 +2175,29 @@ void runner_doself_grav_pp(struct runner *r, struct cell *c) {
                                   gcount, gcount_padded, loc, c,
                                   e->gravity_properties);
 
+  /* In dense leaves where most rows have a softened neighbour, fall back to a
+   * single pass rather than redoing most rows in pass 2. */
+  float h_max = 0.f;
+  for (int i = 0; i < gcount; ++i) h_max = max(h_max, ci_cache->epsilon[i]);
+  const float h_over_w = h_max / (float)c->width[0];
+  const int single_pass = ((float)gcount * (4.f * (float)M_PI / 3.f) *
+                           h_over_w * h_over_w * h_over_w) > 0.5f;
+
   /* Can we use the Newtonian version or do we need the truncated one ? */
-  if (!periodic) {
-
-    /* Not periodic -> Can always use Newtonian potential */
-    runner_doself_grav_pp_full(ci_cache, gcount, gcount_padded, e,
-                               c->grav.parts);
-
-  } else {
-
-    /* Get the maximal distance between any two particles */
-    const double max_r = 2. * c->grav.multipole->r_max;
-
-    /* Do we need to use the truncated interactions ? */
-    if (max_r > min_trunc) {
-
-      /* Periodic but far-away cells must use the truncated potential */
-      runner_doself_grav_pp_truncated(ci_cache, gcount, gcount_padded, r_s_inv,
-                                      e, c->grav.parts);
-
-    } else {
-
-      /* Periodic but close-by cells can use the full Newtonian potential */
-      runner_doself_grav_pp_full(ci_cache, gcount, gcount_padded, e,
+  if (!periodic || 2. * c->grav.multipole->r_max <= min_trunc) {
+    if (single_pass)
+      runner_doself_grav_pp_full(ci_cache, gcount, gcount_padded, 1, e,
                                  c->grav.parts);
-    }
+    else
+      runner_doself_grav_pp_full(ci_cache, gcount, gcount_padded, 0, e,
+                                 c->grav.parts);
+  } else {
+    if (single_pass)
+      runner_doself_grav_pp_truncated(ci_cache, gcount, gcount_padded, 1,
+                                      r_s_inv, e, c->grav.parts);
+    else
+      runner_doself_grav_pp_truncated(ci_cache, gcount, gcount_padded, 0,
+                                      r_s_inv, e, c->grav.parts);
   }
 
   /* Write back to the particles */
