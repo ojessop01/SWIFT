@@ -1592,7 +1592,7 @@ void space_replicate(struct space *s, int replicate, int verbose) {
   const size_t nr_bparts = s->nr_bparts;
   const size_t nr_sinks = s->nr_sinks;
   const size_t nr_nuparts = s->nr_nuparts;
-  const size_t nr_dm = nr_gparts - nr_parts - nr_sparts - nr_bparts;
+  const size_t nr_dm = nr_gparts - nr_parts - nr_sinks - nr_sparts - nr_bparts;
 
   s->size_parts = s->nr_parts = nr_parts * factor;
   s->size_gparts = s->nr_gparts = nr_gparts * factor;
