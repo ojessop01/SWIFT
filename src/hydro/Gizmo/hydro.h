@@ -531,9 +531,12 @@ __attribute__((always_inline)) INLINE static void hydro_predict_extra(
                                  v_rel[1] * gradrho[1] + v_rel[2] * gradrho[2]);
   if (W[0] != 0.0f) {
     const float rhoinv = 1.0f / W[0];
-    Wprime[1] = W[1] - dt_therm * (v_rel[0] * divv + rhoinv * gradP[0]);
-    Wprime[2] = W[2] - dt_therm * (v_rel[1] * divv + rhoinv * gradP[1]);
-    Wprime[3] = W[3] - dt_therm * (v_rel[2] * divv + rhoinv * gradP[2]);
+    Wprime[1] = W[1] - dt_therm * (v_rel[0] * gradvx[0] + v_rel[1] * gradvx[1] +
+                                   v_rel[2] * gradvx[2] + rhoinv * gradP[0]);
+    Wprime[2] = W[2] - dt_therm * (v_rel[0] * gradvy[0] + v_rel[1] * gradvy[1] +
+                                   v_rel[2] * gradvy[2] + rhoinv * gradP[1]);
+    Wprime[3] = W[3] - dt_therm * (v_rel[0] * gradvz[0] + v_rel[1] * gradvz[1] +
+                                   v_rel[2] * gradvz[2] + rhoinv * gradP[2]);
   } else {
     Wprime[1] = 0.0f;
     Wprime[2] = 0.0f;
