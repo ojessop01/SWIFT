@@ -164,6 +164,7 @@ tests/testMaths
 tests/testAtomic
 tests/testRandom
 tests/testRandomSpacing
+tests/testUniqueID
 tests/testRandomPoisson
 tests/testRandomCone
 tests/testThreadpool
