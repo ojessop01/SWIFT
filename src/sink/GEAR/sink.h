@@ -1314,9 +1314,9 @@ INLINE static void sink_prepare_part_sink_formation_gas_criteria(
     const float Dx = dx_physical[0];
     const float Dy = dx_physical[1];
     const float Dz = dx_physical[2];
-    const float R_yz = sqrtf(Dy * Dy + Dz * Dz);
-    const float R_xz = sqrtf(Dx * Dx + Dz * Dz);
-    const float R_xy = sqrtf(Dx * Dx + Dy * Dy);
+    const float R_yz2 = Dy * Dy + Dz * Dz;
+    const float R_xz2 = Dx * Dx + Dz * Dz;
+    const float R_xy2 = Dx * Dx + Dy * Dy;
     const float L_x2 =
         specific_angular_momentum[0] * specific_angular_momentum[0];
     const float L_y2 =
@@ -1325,11 +1325,14 @@ INLINE static void sink_prepare_part_sink_formation_gas_criteria(
         specific_angular_momentum[2] * specific_angular_momentum[2];
 
     /* Limiting behaviour when R=0:
-                 L = R*v_phi => E_rot = 0.5*m*L^2/R = 0.5*m*R*v_phi^2.
+                 L = R*v_phi => E_rot = 0.5*m*L^2/R^2 = 0.5*m*v_phi^2.
        So, if R = 0, then E_rot = 0. */
-    if (R_yz > 0.0) pi->sink_data.E_rot_neighbours[0] += 0.5 * mj * L_x2 / R_yz;
-    if (R_xz > 0.0) pi->sink_data.E_rot_neighbours[1] += 0.5 * mj * L_y2 / R_xz;
-    if (R_xy > 0.0) pi->sink_data.E_rot_neighbours[2] += 0.5 * mj * L_z2 / R_xy;
+    if (R_yz2 > 0.0)
+      pi->sink_data.E_rot_neighbours[0] += 0.5 * mj * L_x2 / R_yz2;
+    if (R_xz2 > 0.0)
+      pi->sink_data.E_rot_neighbours[1] += 0.5 * mj * L_y2 / R_xz2;
+    if (R_xy2 > 0.0)
+      pi->sink_data.E_rot_neighbours[2] += 0.5 * mj * L_z2 / R_xy2;
   }
   /* Shall we reset the values of the energies for the next timestep? No, it is
      done in cell_drift.c and space_init.c, for active particles. The
