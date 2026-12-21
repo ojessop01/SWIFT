@@ -176,9 +176,10 @@ runner_iact_nonsym_sinks_sink_swallow(
   const float H = cosmo->H;
   const float a2H = a * a * H;
 
-  /* Calculate the velocity with the Hubble flow */
-  const float v_plus_H_flow[3] = {a2H * dx[0] + dv[0], a2H * dx[1] + dv[1],
-                                  a2H * dx[2] + dv[2]};
+  /* Calculate the velocity with the Hubble flow. The velocity is relative to
+   * si, so we use -dx = sj - si. */
+  const float v_plus_H_flow[3] = {-a2H * dx[0] + dv[0], -a2H * dx[1] + dv[1],
+                                  -a2H * dx[2] + dv[2]};
 
   /* Binding energy check */
   /* Compute the physical relative velocity between the particles */
