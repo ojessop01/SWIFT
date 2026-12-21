@@ -214,7 +214,10 @@ void io_prepare_output_fields(struct output_options *output_options,
 
       /* Skip if the parameter belongs to another output class or is a
        * 'Standard' parameter */
-      if (strstr(param_name, section_name) == NULL) continue;
+      const char *full_section_name = params->section[section_id].name;
+      if (strncmp(param_name, full_section_name, strlen(full_section_name)) !=
+          0)
+        continue;
       if (strstr(param_name, ":Standard_") != NULL) continue;
 
       /* Deal with a possible non-standard snapshot basename */
