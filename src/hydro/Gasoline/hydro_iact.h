@@ -441,7 +441,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
 
   /* Diffusion term */
   const float diff_du_term = 2.f * (pi->diffusion.rate + pj->diffusion.rate) *
-                             (pi->u - pj->u) * kernel_gradient / rho_ij;
+                             (pi->u - pj->u) * kernel_gradient * r_inv / rho_ij;
 
   /* Assemble the energy equation term */
   const float du_dt_i = sph_du_term_i + visc_du_term + diff_du_term;
@@ -559,7 +559,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
 
   /* Diffusion term */
   const float diff_du_term = 2.f * (pi->diffusion.rate + pj->diffusion.rate) *
-                             (pi->u - pj->u) * kernel_gradient / rho_ij;
+                             (pi->u - pj->u) * kernel_gradient * r_inv / rho_ij;
 
   /* Assemble the energy equation term */
   const float du_dt_i = sph_du_term_i + visc_du_term + diff_du_term;
