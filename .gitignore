@@ -218,6 +218,7 @@ tests/testNeutrinoCosmology
 tests/testNeutrinoFermiDirac
 tests/testLog
 tests/testTimeline
+tests/testDisplacementTimestep
 tests/testMeshGravityRebuildCheck
 tests/*.png
 tests/*.txt
