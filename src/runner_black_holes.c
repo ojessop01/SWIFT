@@ -140,7 +140,7 @@ void runner_do_gas_swallow(struct runner *r, struct cell *c, int timer) {
             lock_lock(&s->lock);
 
             /* Swallow the gas particle (i.e. update the BH properties) */
-            black_holes_swallow_part(bp, p, xp, e->cosmology);
+            black_holes_swallow_part(bp, p, xp, e->cosmology, s);
 
             /* Release the space as we are done updating the bpart */
             if (lock_unlock(&s->lock) != 0)

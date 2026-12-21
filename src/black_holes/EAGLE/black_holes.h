@@ -29,9 +29,11 @@
 #include "gravity.h"
 #include "kernel_hydro.h"
 #include "minmax.h"
+#include "periodic.h"
 #include "physical_constants.h"
 #include "random.h"
 #include "rays.h"
+#include "space.h"
 
 /* Length of the abundance-ratio array passed to the cooling module's
  * compute_subgrid_property(). Only the PS2020 and QLA modules read it; the
@@ -401,10 +403,11 @@ __attribute__((always_inline)) INLINE static double black_holes_get_jet_power(
  * @param p The #part that is swallowed.
  * @param xp The #xpart that is swallowed.
  * @param cosmo The current cosmological model.
+ * @param s The #space.
  */
 __attribute__((always_inline)) INLINE static void black_holes_swallow_part(
     struct bpart *bp, const struct part *p, const struct xpart *xp,
-    const struct cosmology *cosmo) {
+    const struct cosmology *cosmo, const struct space *s) {
 
   /* Get the current dynamical masses */
   const float gas_mass = hydro_get_mass(p);
@@ -420,9 +423,12 @@ __attribute__((always_inline)) INLINE static void black_holes_swallow_part(
                        (bp->v[2] - p->v[2]) * cosmo->a_inv};
 
   /* Physical distance between the particles */
-  const float dx[3] = {(bp->x[0] - p->x[0]) * cosmo->a,
-                       (bp->x[1] - p->x[1]) * cosmo->a,
-                       (bp->x[2] - p->x[2]) * cosmo->a};
+  float dx[3];
+  for (int k = 0; k < 3; k++) {
+    double dx_k = bp->x[k] - p->x[k];
+    if (s->periodic) dx_k = nearest(dx_k, s->dim[k]);
+    dx[k] = dx_k * cosmo->a;
+  }
 
   /* Collect the swallowed angular momentum */
   bp->swallowed_angular_momentum[0] +=
