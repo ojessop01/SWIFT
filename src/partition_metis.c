@@ -1070,8 +1070,9 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
       res += MPI_Irecv((void *)regionid, nverts, IDX_T, 0, 4, comm, &reqs[3]);
     if (res != MPI_SUCCESS) mpi_error(res, "Failed to receive graph data");
 
-    /* Wait for posted receives to complete. */
-    const int nreq = 1 + (weights_e != NULL) + (weights_v != NULL) + refine;
+    /* Wait for posted receives to complete. Each receive has its own slot, the
+     * ones that are not used are set to MPI_REQUEST_NULL. */
+    const int nreq = 4;
     int result;
     if ((result = MPI_Waitall(nreq, reqs, stats)) != MPI_SUCCESS) {
       for (int k = 0; k < nreq; k++) {
