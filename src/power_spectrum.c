@@ -1014,6 +1014,13 @@ void power_spectrum(const enum power_type type1, const enum power_type type2,
 
     /* Store shot noise */
     shot = shotdata.tot12 / volume;
+
+    /* The densities are doubled when splitting the neutrino ensemble in half */
+    if (type1 == pow_type_neutrino_0 || type1 == pow_type_neutrino_1)
+      shot *= 2.;
+    if (type2 == pow_type_neutrino_0 || type2 == pow_type_neutrino_1)
+      shot *= 2.;
+
     if (type1 != pow_type_pressure)
       shot /= meanrho;
     else
