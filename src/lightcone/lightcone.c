@@ -155,6 +155,10 @@ static void lightcone_identify_map_types(struct lightcone_props *props) {
   /* Loop over requested map types */
   for (int map_nr = 0; map_nr < props->nr_maps; map_nr += 1) {
 
+    /* Keep the compression scheme read from the file */
+    const enum lossy_compression_schemes compression =
+        props->map_type[map_nr].compression;
+
     /* Use null function pointer to indicate not found yet */
     props->map_type[map_nr].update_map = NULL;
 
@@ -174,6 +178,7 @@ static void lightcone_identify_map_types(struct lightcone_props *props) {
         if (strcmp(map_types_to_search[type_nr].name,
                    props->map_type[map_nr].name) == 0) {
           props->map_type[map_nr] = map_types_to_search[type_nr];
+          props->map_type[map_nr].compression = compression;
           if (engine_rank == 0)
             message("lightcone %d: lightcone map %d is of type %s",
                     props->index, map_nr, map_types_to_search[type_nr].name);
