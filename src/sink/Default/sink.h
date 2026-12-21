@@ -287,10 +287,11 @@ INLINE static void sink_copy_properties(
  * @param p The #part that is swallowed.
  * @param xp The #xpart that is swallowed.
  * @param cosmo The current cosmological model.
+ * @param s The #space.
  */
 __attribute__((always_inline)) INLINE static void sink_swallow_part(
     struct sink *sp, const struct part *p, const struct xpart *xp,
-    const struct cosmology *cosmo) {}
+    const struct cosmology *cosmo, const struct space *s) {}
 
 /**
  * @brief Update the properties of a sink particles by swallowing
