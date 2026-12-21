@@ -261,7 +261,7 @@ void healpix_query_disc_range(int nside, double vec[3], double radius,
        the range into two pieces. */
     int my_low = -1;
     int my_hi = -1;
-    if (dphi > M_PI) {
+    if (dphi >= M_PI) {
       /* Full ring */
       my_low = 0;
       my_hi = npr - 1;
