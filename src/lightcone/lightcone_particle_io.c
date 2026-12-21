@@ -376,9 +376,9 @@ int lightcone_store_gas(const struct engine *e, struct lightcone_props *props,
   if (props->gas_filtering_enabled) {
     if (a_cross < props->max_a_for_gas_filtering) {
 
-      /* Check hydrogen number density of this particle */
+      /* Check the physical hydrogen number density of this particle */
 #ifdef CHEMISTRY_EAGLE
-      const double density = p->rho;
+      const double density = hydro_get_comoving_density(p) * pow(a_cross, -3.0);
       const double proton_mass = e->physical_constants->const_proton_mass;
       const double hydrogen_fraction =
           p->chemistry_data.metal_mass_fraction[chemistry_element_H];
