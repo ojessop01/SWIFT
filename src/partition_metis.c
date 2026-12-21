@@ -505,7 +505,14 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
   double hsize = 0.0;
   double ssize = 0.0;
 
-  if (s->nr_gparts > 0) {
+  /* All the ranks need to take part in the reductions below, even if they do
+   * not have any of these particles. */
+  int with_types[2] = {s->nr_gparts > 0, s->nr_parts > 0 || s->nr_sparts > 0};
+  if (MPI_Allreduce(MPI_IN_PLACE, with_types, 2, MPI_INT, MPI_MAX,
+                    MPI_COMM_WORLD) != MPI_SUCCESS)
+    error("Failed to allreduce the particle types in use.");
+
+  if (with_types[0]) {
     /* Self-gravity gets more efficient with density (see gitlab issue #640)
      * so we end up with too much weight in cells with larger numbers of
      * gparts, to suppress this we fix a upper weight limit based on a
@@ -518,9 +525,10 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
 
     mapper_data.counts = gcounts;
     mapper_data.size = gsize;
-    threadpool_map(&s->e->threadpool, partition_accumulate_sizes_mapper_gpart,
-                   s->gparts, s->nr_gparts, sizeof(struct gpart),
-                   space_splitsize, &mapper_data);
+    if (s->nr_gparts > 0)
+      threadpool_map(&s->e->threadpool, partition_accumulate_sizes_mapper_gpart,
+                     s->gparts, s->nr_gparts, sizeof(struct gpart),
+                     space_splitsize, &mapper_data);
 
     /* Get all the counts from all the nodes. */
     if (MPI_Allreduce(MPI_IN_PLACE, gcounts, s->nr_cells, MPI_DOUBLE, MPI_SUM,
@@ -573,7 +581,7 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
 
   /* Merge the counts arrays across all nodes, if needed. Doesn't include any
    * gparts. */
-  if (s->nr_parts > 0 || s->nr_sparts > 0) {
+  if (with_types[1]) {
     if (MPI_Allreduce(MPI_IN_PLACE, counts, s->nr_cells, MPI_DOUBLE, MPI_SUM,
                       MPI_COMM_WORLD) != MPI_SUCCESS)
       error("Failed to allreduce particle cell weights.");
@@ -581,7 +589,7 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
 
   /* And merge with gravity counts. */
   double sum = 0.0;
-  if (s->nr_gparts > 0) {
+  if (with_types[0]) {
     for (int k = 0; k < s->nr_cells; k++) {
       counts[k] += gcounts[k];
       sum += counts[k];
