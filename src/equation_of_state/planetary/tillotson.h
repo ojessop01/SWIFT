@@ -458,8 +458,8 @@ INLINE static void set_Til_u_cold(struct Til_params *mat,
                                   enum eos_planetary_material_id mat_id) {
 
   const int N = 10000;
-  const float rho_min = 100.f;
-  const float rho_max = 100000.f;
+  const float rho_min = mat->rho_cold_min;
+  const float rho_max = mat->rho_cold_max;
 
   // Allocate table memory
   mat->A1_u_cold = (float *)malloc(N * sizeof(float));
