@@ -92,9 +92,10 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
   }
 
   /* Only kick particles if they haven't yet been kicked, and if it is time to
-     kick them; define max_id of particle that should be kicked up to now */
+     kick them; define max_id of particle that should be kicked up to now.
+     No more particles are kicked once the jet is switched off. */
   const float max_id =
-      (terms->jet_power * time) /
+      (terms->jet_power * min(time, (double)terms->jet_duration)) /
       (0.5 * p->mass * terms->jet_velocity * terms->jet_velocity);
 
   if ((p->id <= terms->boundary_particle_max_id) && (p->id > max_id)) {
