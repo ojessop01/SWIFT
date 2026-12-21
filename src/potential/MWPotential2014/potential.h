@@ -611,8 +611,8 @@ static INLINE void potential_init_backend(
 
   /* units conversion for polyfit coefficients */
   for (int i = 0; i < potential_MW2014_num_coefficients; i++)
-    potential->df_polyfit_coeffs[potential_MW2014_num_coefficients - 1 - i] /=
-        integer_pow(kpc, i) * kms;
+    potential->df_polyfit_coeffs[potential_MW2014_num_coefficients - 1 - i] *=
+        kms / integer_pow(kpc, i);
 
   /* Compute rho_c */
   const double rho_c = 3.0 * potential->H * potential->H /
