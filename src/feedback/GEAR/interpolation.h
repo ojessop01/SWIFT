@@ -305,9 +305,9 @@ __attribute__((always_inline)) static INLINE void interpolate_2d_init(
       const float y_k = (log_y - log_data_ymin) / log_step_size_y;
 
       /* Data indexes */
-      const int idx = x_k;
+      const int idx = floorf(x_k);
       const float fx = x_k - idx;
-      const int idy = y_k;
+      const int idy = floorf(y_k);
       const float fy = y_k - idy;
 
       int current_cell = i * Ny + j;
@@ -368,7 +368,7 @@ __attribute__((always_inline)) static INLINE double interpolate_2d(
 
   /* Find indices */
   const float i = (log_x - interp->xmin) / interp->dx;
-  const int idx = i;
+  const int idx = floorf(i);
   const float dx = i - idx;
 
   const int Nx = interp->Nx;
@@ -376,7 +376,7 @@ __attribute__((always_inline)) static INLINE double interpolate_2d(
   const int array_size = Nx * Ny;
 
   const float j = (log_y - interp->ymin) / interp->dy;
-  const int idy = j;
+  const int idy = floorf(j);
   const float dy = j - idy;
 
   /* Extrapolate? */
