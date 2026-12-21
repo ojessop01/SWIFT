@@ -207,6 +207,7 @@ tests/testEOS
 tests/testEOS*.txt
 tests/testEOS*.png
 tests/testUtilities
+tests/testCoolingLowEnergy
 tests/testCosmologyAccuracy
 tests/testOutputList
 tests/testCbrt
