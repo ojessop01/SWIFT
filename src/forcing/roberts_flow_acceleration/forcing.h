@@ -118,32 +118,32 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
     case Roberts_flow_1:
       /* Eq. 5.1 of Roberts, Feb. 3, 1972, Vol. 271, No. 1216 (Feb. 3, 1972),
        * pp. 411-454.*/
-      v_Rob[0] = u0 * sin(k0 * p->x[0]);
-      v_Rob[1] = u0 * sin(k0 * p->x[1]);
+      v_Rob[0] = u0 * sin(k0 * p->x[1]);
+      v_Rob[1] = u0 * sin(k0 * p->x[0]);
       v_Rob[2] = u0 * (cos(k0 * p->x[0]) - cos(k0 * p->x[1]));
       break;
 
     case Roberts_flow_2:
       /* Eq. 6.1 of Roberts, Feb. 3, 1972, Vol. 271, No. 1216 (Feb. 3, 1972),
        * pp. 411-454.*/
-      v_Rob[0] = u0 * sin(k0 * p->x[0]);
-      v_Rob[1] = u0 * sin(k0 * p->x[1]);
+      v_Rob[0] = u0 * sin(k0 * p->x[1]);
+      v_Rob[1] = u0 * sin(k0 * p->x[0]);
       v_Rob[2] = u0 * (cos(k0 * p->x[0]) + cos(k0 * p->x[1]));
       break;
 
     case Roberts_flow_3:
       /* Eq. 6.2 of Roberts, Feb. 3, 1972, Vol. 271, No. 1216 (Feb. 3, 1972),
        * pp. 411-454.*/
-      v_Rob[0] = u0 * sin(k0 * p->x[0]);
-      v_Rob[1] = u0 * sin(k0 * p->x[1]);
+      v_Rob[0] = u0 * sin(k0 * p->x[1]);
+      v_Rob[1] = u0 * sin(k0 * p->x[0]);
       v_Rob[2] = u0 * 2 * cos(k0 * p->x[0]) * cos(k0 * p->x[1]);
       break;
 
     case Roberts_flow_4:
       /* Eq. 6.3 of Roberts, Feb. 3, 1972, Vol. 271, No. 1216 (Feb. 3, 1972),
        * pp. 411-454.*/
-      v_Rob[0] = u0 * sin(k0 * p->x[0]);
-      v_Rob[1] = u0 * sin(k0 * p->x[1]);
+      v_Rob[0] = u0 * sin(k0 * p->x[1]);
+      v_Rob[1] = u0 * sin(k0 * p->x[0]);
       v_Rob[2] = u0 * sin(k0 * (p->x[0] + p->x[1]));
       break;
 
