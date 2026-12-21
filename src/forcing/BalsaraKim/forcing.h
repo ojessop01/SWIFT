@@ -37,6 +37,7 @@
 #include "part.h"
 #include "periodic.h"
 #include "physical_constants.h"
+#include "restart.h"
 #include "space.h"
 #include "timeline.h"
 #include "timestep_sync_part.h"
@@ -571,5 +572,58 @@ static INLINE void forcing_terms_clean(struct forcing_terms *terms) {
   free(terms->x_SN);
   free(terms->y_SN);
   free(terms->z_SN);
+}
+
+/**
+ * @brief Write the arrays of the forcing terms to a restart file.
+ *
+ * @param terms The forcing term properties
+ * @param stream The file stream
+ */
+static INLINE void forcing_terms_dump_arrays(const struct forcing_terms *terms,
+                                             FILE *stream) {
+
+  const size_t n = terms->num_supernovae;
+
+  restart_write_blocks(terms->times, sizeof(double), n, stream, "forcing_times",
+                       "forcing SN times");
+  restart_write_blocks(terms->x_SN, sizeof(double), n, stream, "forcing_x_SN",
+                       "forcing SN x coordinates");
+  restart_write_blocks(terms->y_SN, sizeof(double), n, stream, "forcing_y_SN",
+                       "forcing SN y coordinates");
+  restart_write_blocks(terms->z_SN, sizeof(double), n, stream, "forcing_z_SN",
+                       "forcing SN z coordinates");
+}
+
+/**
+ * @brief Restore the arrays of the forcing terms from a restart file.
+ *
+ * The #forcing_terms struct itself has already been read, so the pointers
+ * it contains are stale and get replaced here.
+ *
+ * @param terms The forcing term properties
+ * @param stream The file stream
+ */
+static INLINE void forcing_terms_restore_arrays(struct forcing_terms *terms,
+                                                FILE *stream) {
+
+  const size_t n = terms->num_supernovae;
+
+  terms->times = (double *)malloc(sizeof(double) * n);
+  terms->x_SN = (double *)malloc(sizeof(double) * n);
+  terms->y_SN = (double *)malloc(sizeof(double) * n);
+  terms->z_SN = (double *)malloc(sizeof(double) * n);
+  if (terms->times == NULL || terms->x_SN == NULL || terms->y_SN == NULL ||
+      terms->z_SN == NULL)
+    error("Error allocating forcing arrays");
+
+  restart_read_blocks(terms->times, sizeof(double), n, stream, NULL,
+                      "forcing SN times");
+  restart_read_blocks(terms->x_SN, sizeof(double), n, stream, NULL,
+                      "forcing SN x coordinates");
+  restart_read_blocks(terms->y_SN, sizeof(double), n, stream, NULL,
+                      "forcing SN y coordinates");
+  restart_read_blocks(terms->z_SN, sizeof(double), n, stream, NULL,
+                      "forcing SN z coordinates");
 }
 #endif /* SWIFT_FORCING_BALSARAKIM_H */
