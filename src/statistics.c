@@ -401,7 +401,7 @@ void stats_collect_sink_mapper(void *map_data, int nr_sinks, void *extra_data) {
     const float m = sp->mass;
 
     /* Collect mass */
-    stats.star_mass += m;
+    stats.sink_mass += m;
 
     /* Collect centre of mass */
     stats.centre_of_mass[0] += m * x[0];
