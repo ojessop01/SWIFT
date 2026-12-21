@@ -620,12 +620,14 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_gradient(
   float unit_pressure_gradient[3];
 
   /* As this is normalised, no cosmology factor is required */
+  const float mod_pressure_gradient_inv =
+      mod_pressure_gradient > 0.f ? 1.f / mod_pressure_gradient : 0.f;
   unit_pressure_gradient[0] =
-      p->smooth_pressure_gradient[0] / mod_pressure_gradient;
+      p->smooth_pressure_gradient[0] * mod_pressure_gradient_inv;
   unit_pressure_gradient[1] =
-      p->smooth_pressure_gradient[1] / mod_pressure_gradient;
+      p->smooth_pressure_gradient[1] * mod_pressure_gradient_inv;
   unit_pressure_gradient[2] =
-      p->smooth_pressure_gradient[2] / mod_pressure_gradient;
+      p->smooth_pressure_gradient[2] * mod_pressure_gradient_inv;
 
   float dv_dn = 0.f;
   float shear_norm2 = 0.f;
