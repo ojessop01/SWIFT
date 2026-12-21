@@ -35,7 +35,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testThreadpool testDump testCSDS testInteractions.sh \
         testGravityDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
         testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
-        testCbrt testCosmologyAccuracy testRandomCone testOutputList testFormat.sh \
+        testCbrt testCosmologyAccuracy testStatisticsSinks testRandomCone testOutputList testFormat.sh \
         test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
         testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
         testNeutrinoFermiDirac \
@@ -51,7 +51,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
          testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone \
          testRiemannHLLC testDump testCSDS \
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
-		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testOutputList \
+		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testStatisticsSinks testOutputList \
 		 test27cellsStars test27cellsStars_subset testCooling testComovingCooling testFeedback \
 		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testMeshGravityRebuildCheck \
 		 testNeutrinoCosmology \
@@ -88,6 +88,8 @@ testSelectOutput_SOURCES = testSelectOutput.c
 testCompression_SOURCES = testCompression.c
 
 testCosmologyAccuracy_SOURCES = testCosmologyAccuracy.c
+
+testStatisticsSinks_SOURCES = testStatisticsSinks.c
 
 testOutputList_SOURCES = testOutputList.c
 
