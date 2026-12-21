@@ -485,9 +485,9 @@ INLINE static int sink_is_forming(
   const float E_tot = E_kin + E_int + E_grav;
 
   /* If density > maximal_density_threshold, and we do not overlap with other
-     sinks, form a sink. */
+     sinks (or do not care about it), form a sink. */
   if (density > maximal_density_threshold &&
-      (sink_props->sink_formation_overlapping_sink_criterion &&
+      (!sink_props->sink_formation_overlapping_sink_criterion ||
        !sink_data->is_overlapping_sink)) {
     message("Gas particle %lld can form a sink !", p->id);
     return 1;
