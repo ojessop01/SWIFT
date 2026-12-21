@@ -31,7 +31,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testKernelLongGrav \
         testActivePair.sh test27cells.sh test27cellsPerturbed.sh testExp \
         testParser.sh test125cells.sh test125cellsPerturbed.sh test125cellsInactive.sh testFFT \
-        testAdiabaticIndex testRandom testRandomSpacing testRandomPoisson testErfc \
+        testAdiabaticIndex testRandom testRandomSpacing testUniqueID testRandomPoisson testErfc \
         testThreadpool testDump testCSDS testInteractions.sh \
         testGravityDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
         testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
@@ -47,7 +47,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
 		 testActivePair test27cells test27cells_subset test125cells testParser \
          testKernel testKernelAccuracy testFFT testInteractions testMaths \
          testRandom testExp \
-         testSymmetry testDistance testThreadpool testRandomSpacing testErfc \
+         testSymmetry testDistance testThreadpool testRandomSpacing testUniqueID testErfc \
          testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone \
          testRiemannHLLC testDump testCSDS \
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
@@ -78,6 +78,8 @@ testRandom_SOURCES = testRandom.c
 testRandomPoisson_SOURCES = testRandomPoisson.c
 
 testRandomSpacing_SOURCES = testRandomSpacing.c
+
+testUniqueID_SOURCES = testUniqueID.c
 
 testRandomCone_SOURCES = testRandomCone.c
 
