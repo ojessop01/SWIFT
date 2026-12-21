@@ -211,6 +211,7 @@ tests/testEOS*.png
 tests/testUtilities
 tests/testCosmologyAccuracy
 tests/testOutputList
+tests/testLustreStore
 tests/testCbrt
 tests/testFormat.sh
 tests/testCooling
