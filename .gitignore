@@ -143,6 +143,7 @@ tests/testSelectOutput
 tests/testCompression
 tests/testCompression.hdf5
 tests/testSortShiftBound
+tests/testCellSplit
 tests/testReading
 tests/testSingle
 tests/testTimeIntegration

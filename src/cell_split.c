@@ -227,8 +227,9 @@ void cell_split(struct cell *c, const ptrdiff_t parts_offset,
 
   /* Fill the buffer with the indices. */
   for (int k = 0; k < scount; k++) {
-    const int bid = (sbuff[k].x[0] > pivot[0]) * 4 +
-                    (sbuff[k].x[1] > pivot[1]) * 2 + (sbuff[k].x[2] > pivot[2]);
+    const int bid = (sbuff[k].x[0] >= pivot[0]) * 4 +
+                    (sbuff[k].x[1] >= pivot[1]) * 2 +
+                    (sbuff[k].x[2] >= pivot[2]);
     bucket_count[bid]++;
     sbuff[k].ind = bid;
   }
@@ -282,8 +283,9 @@ void cell_split(struct cell *c, const ptrdiff_t parts_offset,
 
   /* Fill the buffer with the indices. */
   for (int k = 0; k < bcount; k++) {
-    const int bid = (bbuff[k].x[0] > pivot[0]) * 4 +
-                    (bbuff[k].x[1] > pivot[1]) * 2 + (bbuff[k].x[2] > pivot[2]);
+    const int bid = (bbuff[k].x[0] >= pivot[0]) * 4 +
+                    (bbuff[k].x[1] >= pivot[1]) * 2 +
+                    (bbuff[k].x[2] >= pivot[2]);
     bucket_count[bid]++;
     bbuff[k].ind = bid;
   }
@@ -336,9 +338,9 @@ void cell_split(struct cell *c, const ptrdiff_t parts_offset,
 
   /* Fill the buffer with the indices. */
   for (int k = 0; k < sink_count; k++) {
-    const int bid = (sinkbuff[k].x[0] > pivot[0]) * 4 +
-                    (sinkbuff[k].x[1] > pivot[1]) * 2 +
-                    (sinkbuff[k].x[2] > pivot[2]);
+    const int bid = (sinkbuff[k].x[0] >= pivot[0]) * 4 +
+                    (sinkbuff[k].x[1] >= pivot[1]) * 2 +
+                    (sinkbuff[k].x[2] >= pivot[2]);
     bucket_count[bid]++;
     sinkbuff[k].ind = bid;
   }
@@ -392,8 +394,9 @@ void cell_split(struct cell *c, const ptrdiff_t parts_offset,
 
   /* Fill the buffer with the indices. */
   for (int k = 0; k < gcount; k++) {
-    const int bid = (gbuff[k].x[0] > pivot[0]) * 4 +
-                    (gbuff[k].x[1] > pivot[1]) * 2 + (gbuff[k].x[2] > pivot[2]);
+    const int bid = (gbuff[k].x[0] >= pivot[0]) * 4 +
+                    (gbuff[k].x[1] >= pivot[1]) * 2 +
+                    (gbuff[k].x[2] >= pivot[2]);
     bucket_count[bid]++;
     gbuff[k].ind = bid;
   }
