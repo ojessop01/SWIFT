@@ -28,6 +28,7 @@
 #include "io_properties.h"
 
 /* Pre-declarations */
+struct cell;
 struct engine;
 
 /**
@@ -115,6 +116,7 @@ struct los_props {
   char basename[200];
 };
 
+int does_los_intersect(const struct cell *c, const struct line_of_sight *los);
 void print_los_info(const struct line_of_sight *Los, const int i);
 void do_line_of_sight(struct engine *e);
 void los_init(const double dim[3], struct los_props *los_params,
