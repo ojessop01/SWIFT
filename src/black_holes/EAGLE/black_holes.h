@@ -764,12 +764,15 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
       const float log10_u_EOS_max_cgs =
           log10f(u_EOS_max * cooling->internal_energy_to_cgs + FLT_MIN);
 
+      const double log10_u_cgs =
+          log10(gas_u_phys * cooling->internal_energy_to_cgs + FLT_MIN);
+
       /* Compute the subgrid density assuming pressure
        * equilibirum if on the entropy floor */
       const double rho_sub = compute_subgrid_property(
           cooling, constants, floor_props, cosmo, gas_rho_phys, logZZsol, XH,
           gas_P_phys, log10_gas_T, log10_u_EOS_max_cgs, /*HII_region=*/0,
-          abundance_ratio, 0.f, cooling_compute_subgrid_density);
+          abundance_ratio, log10_u_cgs, cooling_compute_subgrid_density);
 
       /* Record what we used */
       bp->rho_subgrid_gas = rho_sub;
