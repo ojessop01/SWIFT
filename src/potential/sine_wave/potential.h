@@ -82,8 +82,8 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
   float Acorr = 1.;
   if (time < potential->growth_time) Acorr = time / potential->growth_time;
 
-  g->a_grav[0] = potential->amplitude * Acorr * sinf(2. * M_PI * g->x[0]) /
-                 phys_const->const_newton_G;
+  g->a_grav[0] += potential->amplitude * Acorr * sinf(2. * M_PI * g->x[0]) /
+                  phys_const->const_newton_G;
 
   const float pot = potential->amplitude * Acorr * cosf(2. * M_PI * g->x[0]) /
                     (phys_const->const_newton_G * 2. * M_PI);

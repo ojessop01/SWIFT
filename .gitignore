@@ -153,6 +153,7 @@ tests/testKernel
 tests/testKernelAccuracy
 tests/testKernelGrav
 tests/testKernelLongGrav
+tests/testSineWavePotential
 tests/testFFT
 tests/testInteractions
 tests/testInteractions.sh
