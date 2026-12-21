@@ -34,7 +34,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testAdiabaticIndex testRandom testRandomSpacing testRandomPoisson testErfc \
         testThreadpool testDump testCSDS testInteractions.sh \
         testGravityDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
-        testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
+        testPotentialSelf testPotentialPair testEOS testUtilities testMagneticUnits testSelectOutput.sh \
         testCbrt testCosmologyAccuracy testRandomCone testOutputList testFormat.sh \
         test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
         testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
@@ -51,7 +51,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
          testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone \
          testRiemannHLLC testDump testCSDS \
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
-		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testOutputList \
+		 testUtilities testMagneticUnits testSelectOutput testCbrt testCosmologyAccuracy testOutputList \
 		 test27cellsStars test27cellsStars_subset testCooling testComovingCooling testFeedback \
 		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testMeshGravityRebuildCheck \
 		 testNeutrinoCosmology \
@@ -173,6 +173,8 @@ testPotentialPair_SOURCES = testPotentialPair.c
 testEOS_SOURCES = testEOS.c
 
 testUtilities_SOURCES = testUtilities.c
+
+testMagneticUnits_SOURCES = testMagneticUnits.c
 
 testCooling_SOURCES = testCooling.c
 
