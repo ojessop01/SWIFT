@@ -33,6 +33,7 @@
 #include "cooling.h"
 #include "feedback.h"
 #include "minmax.h"
+#include "periodic.h"
 #include "random.h"
 #include "sink_getters.h"
 #include "sink_part.h"
@@ -1245,18 +1246,18 @@ INLINE static void sink_prepare_part_sink_formation_gas_criteria(
   /* Physical accretion radius of part p */
   const float r_acc_p = sink_props->cut_off_radius * cosmo->a;
 
-  /* Comoving distance of particl p */
-  const float pix[3] = {(float)(pi->x[0]), (float)(pi->x[1]),
-                        (float)(pi->x[2])};
-
   /* No need to check if the particle has been flagged to form a sink or
      not. This is done in runner_prepare_part_sink_formation(). */
 
-  /* Compute the pairwise physical distance */
-  const float pjx[3] = {(float)(pj->x[0]), (float)(pj->x[1]),
-                        (float)(pj->x[2])};
+  /* Compute the pairwise comoving distance */
+  float dx[3];
+  for (int k = 0; k < 3; k++) {
+    double dx_k = pj->x[k] - pi->x[k];
+    if (e->s->periodic) dx_k = nearest(dx_k, e->s->dim[k]);
+    dx[k] = dx_k;
+  }
 
-  const float dx[3] = {pjx[0] - pix[0], pjx[1] - pix[1], pjx[2] - pix[2]};
+  /* Compute the pairwise physical distance */
   const float dx_physical[3] = {dx[0] * cosmo->a, dx[1] * cosmo->a,
                                 dx[2] * cosmo->a};
   const float r2_physical = dx_physical[0] * dx_physical[0] +
@@ -1375,17 +1376,13 @@ INLINE static void sink_prepare_part_sink_formation_sink_criteria(
   const float rmax = sj->h * kernel_gamma;
   const float r_acc_sj = rmax * cosmo->a;
 
-  /* Comoving distance of particl p */
-  const float pix[3] = {(float)(pi->x[0]), (float)(pi->x[1]),
-                        (float)(pi->x[2])};
-
   /* Compute the pairwise physical distance */
-  const float six[3] = {(float)(sj->x[0]), (float)(sj->x[1]),
-                        (float)(sj->x[2])};
-
-  const float dx[3] = {(pix[0] - six[0]) * cosmo->a,
-                       (pix[1] - six[1]) * cosmo->a,
-                       (pix[2] - six[2]) * cosmo->a};
+  float dx[3];
+  for (int k = 0; k < 3; k++) {
+    double dx_k = pi->x[k] - sj->x[k];
+    if (e->s->periodic) dx_k = nearest(dx_k, e->s->dim[k]);
+    dx[k] = dx_k * cosmo->a;
+  }
   const float r2 = dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2];
 
   /* If forming a sink from this particle will create a sink overlapping an
