@@ -29,9 +29,11 @@
 /* Local includes. */
 #include "engine.h"
 #include "error.h"
+#include "hydro.h"
 #include "parser.h"
 #include "part.h"
 #include "physical_constants.h"
+#include "rt.h"
 #include "space.h"
 #include "units.h"
 
@@ -88,8 +90,8 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
 #if defined(GIZMO_MFV_SPH) || defined(GIZMO_MFM_SPH)
 
     /* Some values need to be reset in the Gizmo case. */
-    hydro_prepare_force(p, &c->hydro.xparts[k], cosmo, e->hydro_properties,
-                        e->pressure_floor_props,
+    hydro_prepare_force(p, xp, s->e->cosmology, s->e->hydro_properties,
+                        s->e->pressure_floor_props,
                         /*dt_alpha=*/0, /*dt_therm=*/0);
     rt_prepare_force(p);
 #endif
