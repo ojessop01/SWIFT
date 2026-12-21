@@ -114,7 +114,7 @@ __attribute__((always_inline)) INLINE static void cooling_cool_part(
   if (u_old + hydro_du_dt * dt < u_floor) {
     cooling_du_dt = 0.f;
   } else if (u_old + (hydro_du_dt + cooling_du_dt) * dt < u_floor) {
-    cooling_du_dt = (u_old + dt * hydro_du_dt - u_floor) / dt;
+    cooling_du_dt = (u_floor - u_old - dt * hydro_du_dt) / dt;
   }
 
   /* Update the internal energy time derivative */
