@@ -166,6 +166,7 @@ tests/testRandom
 tests/testRandomSpacing
 tests/testRandomPoisson
 tests/testRandomCone
+tests/testPressureEntropyBalsara
 tests/testThreadpool
 tests/testParser
 tests/testFeedback
