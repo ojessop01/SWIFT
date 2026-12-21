@@ -21,6 +21,51 @@
 
 #include "inline.h"
 
+/* Standard headers */
+#include <math.h>
+#include <string.h>
+
+/**
+ * @brief Fast exp(-y) for y >= 0 that inlines and vectorises.
+ *
+ * Uses Cody-Waite range reduction exp(-y) = 2^k * exp(r) with |r| <= ln(2)/2
+ * and a degree-6 minimax polynomial for exp(r) (Cephes coefficients). The
+ * relative error is below 2 * 10^-7 over the whole range, i.e. at the level
+ * of float round-off. Unlike expf(), this does not result in a (vector) libm
+ * call inside hot loops, which forces all the live SIMD registers to be
+ * spilled.
+ *
+ * Arguments larger than 87 are clamped (exp(-87) ~ 1.6e-38).
+ *
+ * @param y The (non-negative) number to take the exponential of minus.
+ */
+__attribute__((always_inline, const)) INLINE static float fast_expf_neg(
+    const float y) {
+
+  /* Clamp to avoid building a denormal/negative exponent below */
+  const float x = (y > 87.f) ? -87.f : -y;
+
+  /* Range reduction: x = k * ln(2) + r */
+  const float k = floorf(x * 1.44269504088896341f + 0.5f);
+  float r = x - k * 0.693359375f;
+  r = r + k * 2.12194440e-4f;
+
+  /* exp(r) = 1 + r + r^2 * P(r) */
+  float p = 1.3981999507e-3f;
+  p = p * r + 8.3334519073e-3f;
+  p = p * r + 4.1665795894e-2f;
+  p = p * r + 1.6666665459e-1f;
+  p = p * r + 5.0000001201e-1f;
+  p = p * r * r + r + 1.f;
+
+  /* Build 2^k directly from the exponent bits */
+  const int bits = ((int)k + 127) << 23;
+  float two_to_k;
+  memcpy(&two_to_k, &bits, sizeof(float));
+
+  return p * two_to_k;
+}
+
 /**
  * @brief Approximate version of expf(x) using a 4th order Taylor expansion
  *

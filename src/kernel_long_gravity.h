@@ -23,6 +23,7 @@
 #include <config.h>
 
 /* Local headers. */
+#include "approx_math.h"
 #include "const.h"
 #include "exp.h"
 #include "inline.h"
@@ -210,7 +211,10 @@ kernel_long_grav_eval(const float r_over_r_s, float *restrict corr_f,
 
   const float u = 0.5f * r_over_r_s;
   const float u2 = u * u;
-  const float exp_u2 = expf(-u2);
+
+  /* Inline exp() (rel. err. < 2e-7) so that the P2P loops calling this
+   * function stay fully vectorised without a libm call. */
+  const float exp_u2 = fast_expf_neg(u2);
 
   /* Compute erfcf(u) using eq. 7.1.26 of
    * Abramowitz & Stegun, 1972.
