@@ -159,6 +159,7 @@ tests/testInteractions.sh
 tests/testSymmetry
 tests/testHydroLinearGradients
 tests/testDistance
+tests/testTopLevelGrid
 tests/testHydroMPIrules
 tests/testMaths
 tests/testAtomic

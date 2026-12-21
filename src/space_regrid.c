@@ -220,6 +220,11 @@ void space_regrid(struct space *s, int verbose) {
       s->cdim[k] = cdim[k];
       s->width[k] = s->dim[k] / cdim[k];
       s->iwidth[k] = 1.0 / s->width[k];
+
+      /* Make sure rounding does not place the positions just below dim[k] in a
+       * cell beyond the end of the grid. */
+      if ((int)(nextafter(s->dim[k], 0.) * s->iwidth[k]) >= cdim[k])
+        s->iwidth[k] = nextafter(s->iwidth[k], 0.);
     }
     const float dmin = min3(s->width[0], s->width[1], s->width[2]);
 

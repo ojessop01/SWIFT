@@ -39,7 +39,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
         testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
         testNeutrinoFermiDirac \
-        testLog testDistance testTimeline testSymmetricMatrix testHydroLinearGradients \
+        testLog testDistance testTopLevelGrid testTimeline testSymmetricMatrix testHydroLinearGradients \
         testSymmetry testFuseConservation testFusePrepareForce testSortShiftBound testCompression
 
 # List of test programs to compile
@@ -47,7 +47,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
 		 testActivePair test27cells test27cells_subset test125cells testParser \
          testKernel testKernelAccuracy testFFT testInteractions testMaths \
          testRandom testExp \
-         testSymmetry testDistance testThreadpool testRandomSpacing testErfc \
+         testSymmetry testDistance testTopLevelGrid testThreadpool testRandomSpacing testErfc \
          testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone \
          testRiemannHLLC testDump testCSDS \
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
@@ -92,6 +92,8 @@ testCosmologyAccuracy_SOURCES = testCosmologyAccuracy.c
 testOutputList_SOURCES = testOutputList.c
 
 testDistance_SOURCES = testDistance.c
+
+testTopLevelGrid_SOURCES = testTopLevelGrid.c
 
 testSymmetry_SOURCES = testSymmetry.c
 
