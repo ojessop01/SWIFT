@@ -201,6 +201,7 @@ tests/testCSDS
 tests/benchmarkInteractions
 tests/testGravityDerivatives
 tests/testGravitySpeed
+tests/testGravityCache
 tests/testPotentialSelf
 tests/testPotentialPair
 tests/testEOS

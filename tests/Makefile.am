@@ -37,7 +37,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
         testCbrt testCosmologyAccuracy testRandomCone testOutputList testFormat.sh \
         test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
-        testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
+        testAtomic testGravitySpeed testGravityCache testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
         testNeutrinoFermiDirac \
         testLog testDistance testTimeline testSymmetricMatrix testHydroLinearGradients \
         testSymmetry testFuseConservation testFusePrepareForce testSortShiftBound testCompression
@@ -53,7 +53,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
 		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testOutputList \
 		 test27cellsStars test27cellsStars_subset testCooling testComovingCooling testFeedback \
-		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testMeshGravityRebuildCheck \
+		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testGravityCache testMeshGravityRebuildCheck \
 		 testNeutrinoCosmology \
 		 testNeutrinoFermiDirac testLog testTimeline testSymmetricMatrix \
 		 testHydroLinearGradients testFuseConservation testFusePrepareForce testSortShiftBound testCompression
@@ -165,6 +165,8 @@ testErfc_SOURCES = testErfc.c
 testGravityDerivatives_SOURCES = testGravityDerivatives.c
 
 testGravitySpeed_SOURCES = testGravitySpeed.c
+
+testGravityCache_SOURCES = testGravityCache.c
 
 testPotentialSelf_SOURCES = testPotentialSelf.c
 
