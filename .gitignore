@@ -208,6 +208,7 @@ tests/testEOS*.txt
 tests/testEOS*.png
 tests/testUtilities
 tests/testCosmologyAccuracy
+tests/testStatisticsKineticEnergy
 tests/testOutputList
 tests/testCbrt
 tests/testFormat.sh
