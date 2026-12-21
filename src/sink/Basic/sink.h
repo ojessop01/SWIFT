@@ -32,9 +32,11 @@
 #include "cooling.h"
 #include "feedback.h"
 #include "minmax.h"
+#include "periodic.h"
 #include "random.h"
 #include "sink_part.h"
 #include "sink_properties.h"
+#include "space.h"
 #include "star_formation.h"
 
 /**
@@ -379,10 +381,11 @@ INLINE static void sink_copy_properties(
  * @param p The #part that is swallowed.
  * @param xp The #xpart that is swallowed.
  * @param cosmo The current cosmological model.
+ * @param s The #space.
  */
 __attribute__((always_inline)) INLINE static void sink_swallow_part(
     struct sink *sp, const struct part *p, const struct xpart *xp,
-    const struct cosmology *cosmo) {
+    const struct cosmology *cosmo, const struct space *s) {
 
   /* Get the current dynamical masses */
   const float gas_mass = hydro_get_mass(p);
@@ -393,8 +396,12 @@ __attribute__((always_inline)) INLINE static void sink_swallow_part(
   sp->gpart->mass += gas_mass;
 
   /* Comoving and physical distance between the particles */
-  const float dx[3] = {sp->x[0] - p->x[0], sp->x[1] - p->x[1],
-                       sp->x[2] - p->x[2]};
+  float dx[3];
+  for (int k = 0; k < 3; k++) {
+    double dx_k = sp->x[k] - p->x[k];
+    if (s->periodic) dx_k = nearest(dx_k, s->dim[k]);
+    dx[k] = dx_k;
+  }
   const float dx_physical[3] = {dx[0] * cosmo->a, dx[1] * cosmo->a,
                                 dx[2] * cosmo->a};
 
