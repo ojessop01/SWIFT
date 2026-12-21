@@ -125,6 +125,30 @@ int main(int argc, char *argv[]) {
 
   free(histogram1);
 
+  /* Generate directions, which should be isotropic. Along each axis, compute
+   * the variance and the fraction of vectors within 45 degrees of the axis. */
+  double sum_n2[3] = {0., 0., 0.};
+  int count_cap[3] = {0, 0, 0};
+  for (int i = 0; i < N; i++) {
+    double n[3];
+    neutrino_seed_to_direction(seed + i, n);
+    for (int k = 0; k < 3; k++) {
+      sum_n2[k] += n[k] * n[k];
+      if (n[k] * n[k] > 0.5) count_cap[k]++;
+    }
+  }
+
+  const double exact_cap = 1. - sqrt(0.5);
+  for (int k = 0; k < 3; k++) {
+    const double var_n = sum_n2[k] / N;
+    const double cap = ((double)count_cap[k]) / N;
+    message(
+        "Axis %d: <n^2> = %f, exact: %f. Fraction at < 45 deg = %f, exact: %f",
+        k, var_n, 1. / 3., cap, exact_cap);
+    assert(fabs(var_n - 1. / 3.) < 1e-3);
+    assert(fabs(cap - exact_cap) < 1e-3);
+  }
+
   message("Success.");
 
   return 0;
