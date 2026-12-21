@@ -168,6 +168,24 @@ int main(int argc, char *argv[]) {
       assert(fabs(rel_err) < TOLERANCE);
     }
 
+    /* Check that the neutrino density is continuous, in particular at the start
+     * of the two tables */
+    const double log_a_start[2] = {cosmo.log_a_long_begin,
+                                   cosmo.log_a_long_mid};
+    for (int j = 0; j < 2; j++) {
+      const double step = 1e-6;
+      double Onu_prev =
+          cosmology_get_neutrino_density(&cosmo, exp(log_a_start[j] - step));
+      for (int i = 0; i < 10000; i++) {
+        const double Onu = cosmology_get_neutrino_density(
+            &cosmo, exp(log_a_start[j] + i * step));
+        if (fabs(Onu - Onu_prev) > 1e-4 * Onu_prev)
+          error("Neutrino density jumps from %e to %e at a=%e", Onu_prev, Onu,
+                exp(log_a_start[j] + i * step));
+        Onu_prev = Onu;
+      }
+    }
+
     if (testnr == 0) {
       /* For cosmology 0, compare against independently computed array */
       message("Relative to CLASS values (a, t, Omega_nu(a))");

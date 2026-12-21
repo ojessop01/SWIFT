@@ -1364,14 +1364,32 @@ double cosmology_get_neutrino_density(const struct cosmology *c, double a) {
 
   const double log_a = log(a);
 
-  if (log_a < c->log_a_long_begin)
-    return c->neutrino_density_early_table[0];
-  else if (log_a < c->log_a_long_mid)
-    return interp_table(c->neutrino_density_early_table, log_a,
-                        c->log_a_long_begin, c->log_a_long_mid);
-  else
-    return interp_table(c->neutrino_density_late_table, log_a,
-                        c->log_a_long_mid, c->log_a_long_end);
+  if (log_a < c->log_a_long_begin) return c->neutrino_density_early_table[0];
+
+  /* Select the table to use. The first entry of the tables is one step after
+   * the start of their range. The value at the start is the last entry of the
+   * early table for the late one. For the early one, we use a constant. */
+  const double *table;
+  double log_a_min, log_a_max, value_start;
+  if (log_a < c->log_a_long_mid) {
+    table = c->neutrino_density_early_table;
+    log_a_min = c->log_a_long_begin;
+    log_a_max = c->log_a_long_mid;
+    value_start = c->neutrino_density_early_table[0];
+  } else {
+    table = c->neutrino_density_late_table;
+    log_a_min = c->log_a_long_mid;
+    log_a_max = c->log_a_long_end;
+    value_start = c->neutrino_density_early_table[cosmology_table_length - 1];
+  }
+
+  /* interp_table() assumes that the function is 0 at the start of the range, so
+   * deal with the first step here */
+  const double xx =
+      (log_a - log_a_min) / (log_a_max - log_a_min) * cosmology_table_length;
+  if (xx < 1.) return value_start + (table[0] - value_start) * xx;
+
+  return interp_table(table, log_a, log_a_min, log_a_max);
 }
 
 /**
