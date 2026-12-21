@@ -1755,7 +1755,7 @@ void io_get_snapshot_filename(char filename[FILENAME_BUFFER_SIZE],
   int snap_number = -1;
   int number_digits = -1;
   if (output_list && output_list->alternative_labels_on) {
-    snap_number = output_list->snapshot_labels[snap_count];
+    snap_number = output_list->snapshot_labels[output_list->cur_ind];
     number_digits = 0;
   } else if (snapshots_invoke_stf) {
     snap_number = stf_count;
