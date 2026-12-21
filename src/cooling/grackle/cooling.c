@@ -770,12 +770,14 @@ void cooling_copy_to_grackle(grackle_field_data *data, const struct part *p,
   cooling_copy_to_grackle2(data, p, xp, rho, species_densities);
   cooling_copy_to_grackle3(data, p, xp, rho, species_densities);
 
+  data->volumetric_heating_rate = NULL;
   if (cooling->chemistry_data.use_volumetric_heating_rate) {
     gr_float *volumetric_heating_rate = (gr_float *)malloc(sizeof(gr_float));
     *volumetric_heating_rate = cooling->volumetric_heating_rates;
     data->volumetric_heating_rate = volumetric_heating_rate;
   }
 
+  data->specific_heating_rate = NULL;
   if (cooling->chemistry_data.use_specific_heating_rate) {
     gr_float *specific_heating_rate = (gr_float *)malloc(sizeof(gr_float));
     *specific_heating_rate = cooling->specific_heating_rates;
@@ -830,8 +832,6 @@ void cooling_copy_to_grackle(grackle_field_data *data, const struct part *p,
     data->RT_H2_dissociation_rate = RT_H2_dissociation_rate;
 
   } else {
-    data->volumetric_heating_rate = NULL;
-    data->specific_heating_rate = NULL;
     data->RT_heating_rate = NULL;
     data->RT_HI_ionization_rate = NULL;
     data->RT_HeI_ionization_rate = NULL;
