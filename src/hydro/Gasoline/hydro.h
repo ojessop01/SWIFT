@@ -644,7 +644,7 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_gradient(
 
       shear_norm2 += shear_component2;
       traceless_shear_norm2 += i == j ? 0.f : shear_component2;
-      div_v += i == j ? (1. / 3.) * p->viscosity.velocity_gradient[i][j] : 0.f;
+      div_v += i == j ? p->viscosity.velocity_gradient[i][j] : 0.f;
     }
   }
 
