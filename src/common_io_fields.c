@@ -229,17 +229,18 @@ void io_prepare_output_fields(struct output_options *output_options,
         continue;
       }
 
+      /* Deal with a possible non-standard subsampling fraction. This has to
+       * be tested first as it also starts with ':subsample' */
+      if (strstr(param_name, ":subsample_fraction") != NULL) {
+        parser_get_param_float_array(params, param_name, swift_type_count,
+                                     subsample_fraction);
+        continue;
+      }
+
       /* Deal with a possible non-standard subsampling option */
       if (strstr(param_name, ":subsample") != NULL) {
         parser_get_param_int_array(params, param_name, swift_type_count,
                                    subsample);
-        continue;
-      }
-
-      /* Deal with a possible non-standard subsampling fraction */
-      if (strstr(param_name, ":subsample_fraction") != NULL) {
-        parser_get_param_float_array(params, param_name, swift_type_count,
-                                     subsample_fraction);
         continue;
       }
 
