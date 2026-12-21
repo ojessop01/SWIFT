@@ -60,7 +60,7 @@ void lightcone_array_init(struct lightcone_array_props *props,
        lightcone_nr += 1) {
     char name[PARSER_MAX_LINE_SIZE];
     check_snprintf(name, PARSER_MAX_LINE_SIZE, "Lightcone%d:enabled",
-                   props->nr_lightcones);
+                   lightcone_nr);
     if (parser_get_opt_param_int(params, name, 0)) {
       props->nr_lightcones += 1;
     }
@@ -80,12 +80,11 @@ void lightcone_array_init(struct lightcone_array_props *props,
        lightcone_nr += 1) {
     char name[PARSER_MAX_LINE_SIZE];
     check_snprintf(name, PARSER_MAX_LINE_SIZE, "Lightcone%d:enabled",
-                   props->nr_lightcones);
+                   lightcone_nr);
     if (parser_get_opt_param_int(params, name, 0)) {
-      check_snprintf(name, PARSER_MAX_LINE_SIZE, "Lightcone%d",
-                     props->nr_lightcones);
-      lightcone_init(props->lightcone + lightcone_nr, lightcone_nr, s, cosmo,
-                     params, internal_units, physical_constants, verbose);
+      lightcone_init(props->lightcone + props->nr_lightcones, lightcone_nr, s,
+                     cosmo, params, internal_units, physical_constants,
+                     verbose);
       props->nr_lightcones += 1;
     }
   }
