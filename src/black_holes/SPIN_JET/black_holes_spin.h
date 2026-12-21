@@ -1462,14 +1462,14 @@ black_hole_merger_spin_evolve(struct bpart *bpi, const struct bpart *bpj,
   /* Final spin vector, constructed from the two spins and the auxilliary l
      vector. */
   const float spin_vector[3] = {
-      (spin_vec1[0] +
-       spin_vec2[0] * mass_ratio * mass_ratio * l_vector[0] * mass_ratio) /
+      (spin_vec1[0] + spin_vec2[0] * mass_ratio * mass_ratio +
+       l_vector[0] * mass_ratio) /
           ((1.f + mass_ratio) * (1.f + mass_ratio)),
-      (spin_vec1[1] +
-       spin_vec2[1] * mass_ratio * mass_ratio * l_vector[1] * mass_ratio) /
+      (spin_vec1[1] + spin_vec2[1] * mass_ratio * mass_ratio +
+       l_vector[1] * mass_ratio) /
           ((1.f + mass_ratio) * (1.f + mass_ratio)),
-      (spin_vec1[2] +
-       spin_vec2[2] * mass_ratio * mass_ratio * l_vector[2] * mass_ratio) /
+      (spin_vec1[2] + spin_vec2[2] * mass_ratio * mass_ratio +
+       l_vector[2] * mass_ratio) /
           ((1.f + mass_ratio) * (1.f + mass_ratio))};
 
 #ifdef SWIFT_DEBUG_CHECKS
