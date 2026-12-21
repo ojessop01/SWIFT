@@ -2149,6 +2149,8 @@ void space_check_cosmology(struct space *s, const struct cosmology *cosmo,
   MPI_Reduce(&mass_b, &total_mass_b, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
   MPI_Reduce(&mass_nu, &total_mass_nu, 1, MPI_DOUBLE, MPI_SUM, 0,
              MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &has_background_particles, 1, MPI_INT, MPI_MAX,
+                MPI_COMM_WORLD);
 #else
   double total_mass_cdm = mass_cdm;
   double total_mass_b = mass_b;
