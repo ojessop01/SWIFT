@@ -576,6 +576,7 @@ static void repart_memory_metis(struct repartition *repartition, int nodeID,
   /* Clean up edge info */
   free(cell_edge_offsets);
   if (ncon == 2) free(vertexw);
+  free(weights);
 
   /* Check that all cells have good values. All nodes have same copy, so just
    * check on one. */
