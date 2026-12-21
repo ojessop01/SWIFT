@@ -1012,8 +1012,11 @@ void do_line_of_sight(struct engine *e) {
               /* Store part and xpart properties. */
               memcpy(&LOS_parts[count], &cell_parts[i], sizeof(struct part));
               memcpy(&LOS_xparts[count], &cell_xparts[i], sizeof(struct xpart));
-              memcpy(&LOS_gparts[count], cell_parts[i].gpart,
-                     sizeof(struct gpart));
+              if (cell_parts[i].gpart != NULL)
+                memcpy(&LOS_gparts[count], cell_parts[i].gpart,
+                       sizeof(struct gpart));
+              else
+                bzero(&LOS_gparts[count], sizeof(struct gpart));
 
               count++;
             }
