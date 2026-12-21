@@ -102,7 +102,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_density(
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
       const float dv_ij = pi->v[i] - pj->v[i];
-      const float dx_ij = pi->x[j] - pj->x[j];
+      const float dx_ij = dx[j];
 
       pi->viscosity.velocity_gradient[i][j] +=
           mj * dv_ij * dx_ij * wi_dx * r_inv;
@@ -167,7 +167,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_density(
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
       const float dv_ij = pi->v[i] - pj->v[i];
-      const float dx_ij = pi->x[j] - pj->x[j];
+      const float dx_ij = dx[j];
 
       pi->viscosity.velocity_gradient[i][j] +=
           mj * dv_ij * dx_ij * wi_dx * r_inv;
