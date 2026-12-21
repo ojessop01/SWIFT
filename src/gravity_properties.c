@@ -246,6 +246,7 @@ void gravity_props_init(struct gravity_props *p, struct swift_params *params,
 
     p->epsilon_DM_comoving = p->epsilon_DM_max_physical;
     p->epsilon_baryon_comoving = p->epsilon_baryon_max_physical;
+    p->epsilon_nu_comoving = p->epsilon_nu_max_physical;
   }
 
   /* Adaptive softening properties */
