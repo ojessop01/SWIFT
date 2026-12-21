@@ -826,13 +826,13 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
   /* Increase the subgrid angular momentum according to what we accreted
    * Note that this is already in physical units, a factors from velocity and
    * radius cancel each other. Also, the circular velocity contains an extra
-   * smoothing length factor that we undo here. */
+   * inverse smoothing length factor that we undo here. */
   bp->accreted_angular_momentum[0] +=
-      bp->circular_velocity_gas[0] * mass_rate * dt / bp->h;
+      bp->circular_velocity_gas[0] * mass_rate * dt * bp->h;
   bp->accreted_angular_momentum[1] +=
-      bp->circular_velocity_gas[1] * mass_rate * dt / bp->h;
+      bp->circular_velocity_gas[1] * mass_rate * dt * bp->h;
   bp->accreted_angular_momentum[2] +=
-      bp->circular_velocity_gas[2] * mass_rate * dt / bp->h;
+      bp->circular_velocity_gas[2] * mass_rate * dt * bp->h;
 
   /* Below we compute energy required to have a feedback event(s)
    * Note that we have subtracted the particles we swallowed from the ngb_mass
