@@ -113,7 +113,7 @@ void lightcone_io_append_gas_output_fields(
   lightcone_io_field_list_append(list, "ExpansionFactors", FLOAT, 1, OFFSET(a),
                                  UNIT_CONV_NO_UNITS, 0.0, "on");
   lightcone_io_field_list_append(list, "SmoothingLengths", FLOAT, 1, OFFSET(h),
-                                 UNIT_CONV_LENGTH, 0.0, "on");
+                                 UNIT_CONV_LENGTH, 1.0, "on");
   lightcone_io_field_list_append(list, "Densities", FLOAT, 1, OFFSET(rho),
                                  UNIT_CONV_DENSITY, -3.0, "FMantissa9");
   lightcone_io_field_list_append(list, "Temperatures", FLOAT, 1,
