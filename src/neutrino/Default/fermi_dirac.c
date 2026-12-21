@@ -298,9 +298,9 @@ void neutrino_seed_to_direction(uint64_t seed, double n[3]) {
   /* Skip the first draw, which is used for the magnitude */
   seed += 0x9E3779B97f4A7C15;
 
-  /* Draw three numbers for the orientation of the momentum vector */
-  double u[3];
-  for (int i = 0; i < 3; i++) {
+  /* Draw two numbers for the orientation of the momentum vector */
+  double u[2];
+  for (int i = 0; i < 2; i++) {
     /* Scramble the bits with splitmix64 */
     uint64_t N = seed += 0x9E3779B97f4A7C15;
     N = (N ^ (N >> 30)) * 0xBF58476D1CE4E5B9;
@@ -310,18 +310,11 @@ void neutrino_seed_to_direction(uint64_t seed, double n[3]) {
     u[i] = ((double)N + 0.5) / ((double)UINT64_MAX + 1);
   }
 
-  /* Map to three independent Gaussians with Box-Mueller */
-  const double sqrt_log_u = sqrt(-2 * log(u[0]));
-  n[0] = sqrt_log_u * cos(2 * M_PI * u[1]);
-  n[1] = sqrt_log_u * sin(2 * M_PI * u[1]);
-  n[2] = sqrt_log_u * cos(2 * M_PI * u[2]);
-
-  /* Normalize the vector */
-  const double nmag = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-  if (nmag > 0) {
-    const double inv_nmag = 1.0 / nmag;
-    n[0] *= inv_nmag;
-    n[1] *= inv_nmag;
-    n[2] *= inv_nmag;
-  }
+  /* Map to a uniform distribution in cos(theta) and phi */
+  const double cos_theta = 2. * u[0] - 1.;
+  const double sin_theta = sqrt(1. - cos_theta * cos_theta);
+  const double phi = 2. * M_PI * u[1];
+  n[0] = sin_theta * cos(phi);
+  n[1] = sin_theta * sin(phi);
+  n[2] = cos_theta;
 }
