@@ -85,6 +85,14 @@ void pm_mesh_patch_init(struct pm_mesh_patch *patch, const struct cell *cell,
     }
   }
 
+  /* If all the particles have been removed, use a patch around the centre */
+  if (pos_min[0] > pos_max[0]) {
+    for (int i = 0; i < 3; i++) {
+      pos_min[i] = cell->loc[i] + 0.5 * cell->width[i];
+      pos_max[i] = pos_min[i];
+    }
+  }
+
   /* Determine the integer size and coordinates of the mesh */
   int num_cells = 1;
   for (int i = 0; i < 3; i++) {

@@ -77,6 +77,9 @@ void accumulate_cell_to_local_patch(const int N, const double fac,
 
     const struct gpart *gp = &(cell->grav.parts[ipart]);
 
+    /* Skip the particles that have been removed */
+    if (gp->time_bin == time_bin_inhibited) continue;
+
     /* Box wrap the particle's position to the copy nearest the cell centre */
     const double pos_x =
         box_wrap(gp->x[0], patch->wrap_min[0], patch->wrap_max[0]);

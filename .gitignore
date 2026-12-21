@@ -219,6 +219,7 @@ tests/testNeutrinoFermiDirac
 tests/testLog
 tests/testTimeline
 tests/testMeshGravityRebuildCheck
+tests/testMeshPatch
 tests/*.png
 tests/*.txt
 
