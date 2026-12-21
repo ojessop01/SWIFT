@@ -1494,8 +1494,9 @@ void cosmology_print(const struct cosmology *c) {
           c->N_nu, c->N_ur, c->N_eff);
   /* Print neutrino masses and degeneracies */
   if (c->N_nu > 0) {
-    char neutrino_mass_string[10 * c->N_nu];
-    char neutrino_deg_string[10 * c->N_nu];
+    /* 10 characters per species and the final null character */
+    char neutrino_mass_string[10 * c->N_nu + 1];
+    char neutrino_deg_string[10 * c->N_nu + 1];
     for (int i = 0; i < c->N_nu; i++) {
       sprintf(neutrino_mass_string + i * 10, "%.2e  ", c->M_nu_eV[i]);
       sprintf(neutrino_deg_string + i * 10, "%.2e  ", c->deg_nu[i]);
