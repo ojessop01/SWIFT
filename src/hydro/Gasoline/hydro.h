@@ -632,6 +632,11 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_gradient(
   float traceless_shear_norm2 = 0.f;
   float div_v = 0.f;
 
+  const float trace_over_3 =
+      (1.f / 3.f) * (p->viscosity.velocity_gradient[0][0] +
+                     p->viscosity.velocity_gradient[1][1] +
+                     p->viscosity.velocity_gradient[2][2]);
+
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
       dv_dn += unit_pressure_gradient[i] *
@@ -641,9 +646,11 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_gradient(
           0.5f * (p->viscosity.velocity_gradient[i][j] +
                   p->viscosity.velocity_gradient[j][i]);
       const float shear_component2 = shear_component * shear_component;
+      const float traceless_component =
+          i == j ? shear_component - trace_over_3 : shear_component;
 
       shear_norm2 += shear_component2;
-      traceless_shear_norm2 += i == j ? 0.f : shear_component2;
+      traceless_shear_norm2 += traceless_component * traceless_component;
       div_v += i == j ? (1. / 3.) * p->viscosity.velocity_gradient[i][j] : 0.f;
     }
   }
