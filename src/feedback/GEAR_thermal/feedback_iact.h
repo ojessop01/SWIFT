@@ -173,13 +173,16 @@ runner_iact_nonsym_feedback_apply(
          * star particle frame to lab frame) */
         const float change_of_frame_delta_p =
             si->feedback_data.winds.mass_ejected * v_i_p[i];
-        /* momentum in lab frame due to the ejecta */
+        /* momentum in lab frame due to the ejecta. The minus sign comes from
+         * the direction of dx (si - pj) */
         delta_p_lab_frame[i] =
-            weight * (p_ej + change_of_frame_delta_p) * unit_direction;
+            weight * (change_of_frame_delta_p - p_ej * unit_direction);
 
-        /* Give the comoving momentum to the gas particle.
-         * The minus sign comes from the direction of dx (si - pj) */
-        xpj->feedback_data.delta_p[i] -= delta_p_lab_frame[i] * a;
+        /* Give the comoving momentum to the gas particle. The velocity is
+         * updated using delta_p / new_mass, we hence need to remove the
+         * momentum of the additional mass moving with the gas. */
+        xpj->feedback_data.delta_p[i] +=
+            (delta_p_lab_frame[i] - dm_SW * v_j_p[i]) * a;
       }
 
       const double norm2_delta_p_lab_frame =
@@ -238,8 +241,9 @@ runner_iact_nonsym_feedback_apply(
           const float change_of_frame_without_Hubble =
               si->feedback_data.winds.mass_ejected * v_i_without_Hubble_flow[i];
           /* momentum in lab frame due to the ejecta */
-          delta_p_without_Hubble[i] =
-              weight * (p_ej + change_of_frame_without_Hubble) * unit_direction;
+          delta_p_without_Hubble[i] = weight * (change_of_frame_without_Hubble -
+                                                p_ej * unit_direction) -
+                                      dm_SW * xpj->v_full[i] * a_inv;
         }
         /* The norm of the momentum without the Hubble flow participation */
         const float norm2_delta_p_without_Hubble = {
