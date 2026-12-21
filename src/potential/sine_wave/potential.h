@@ -109,7 +109,7 @@ external_gravity_get_potential_energy(
   if (time < potential->growth_time) Acorr = time / potential->growth_time;
 
   return potential->amplitude * Acorr * cosf(2. * M_PI * gp->x[0]) /
-         (phys_const->const_newton_G * 2. * M_PI);
+         (2. * M_PI);
 }
 
 /**

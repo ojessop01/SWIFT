@@ -28,7 +28,7 @@ AM_LDFLAGS = ../src/.libs/libswiftsim.a $(COMMON_LIBS)
 
 # List of programs and scripts to run in the test suite
 TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
-        testKernelLongGrav \
+        testKernelLongGrav testExternalPotential \
         testActivePair.sh test27cells.sh test27cellsPerturbed.sh testExp \
         testParser.sh test125cells.sh test125cellsPerturbed.sh test125cellsInactive.sh testFFT \
         testAdiabaticIndex testRandom testRandomSpacing testRandomPoisson testErfc \
@@ -43,7 +43,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testSymmetry testFuseConservation testFusePrepareForce testSortShiftBound testCompression
 
 # List of test programs to compile
-check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGrav \
+check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGrav testExternalPotential \
 		 testActivePair test27cells test27cells_subset test125cells testParser \
          testKernel testKernelAccuracy testFFT testInteractions testMaths \
          testRandom testExp \
@@ -131,6 +131,8 @@ testKernel_SOURCES = testKernel.c
 testKernelAccuracy_SOURCES = testKernelAccuracy.c
 
 testKernelLongGrav_SOURCES = testKernelLongGrav.c
+
+testExternalPotential_SOURCES = testExternalPotential.c
 
 testFFT_SOURCES = testFFT.c
 
