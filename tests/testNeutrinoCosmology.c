@@ -145,6 +145,7 @@ int main(int argc, char *argv[]) {
     /* initialization of cosmo */
     struct cosmology cosmo;
     cosmology_init(&params, &us, &phys_const, &cosmo);
+    cosmology_print(&cosmo);
 
     message("Start checking computation...");
 
