@@ -1078,11 +1078,12 @@ __attribute__((always_inline)) INLINE static void black_holes_end_reposition(
       double repos_vel = black_holes_get_repositioning_speed(bp, props, cosmo);
 
       /* Convert target reposition velocity to a fractional reposition
-       * along reposition.delta_x */
+       * along reposition.delta_x. The velocity is physical, we hence need the
+       * physical distance. */
       const double dx = bp->reposition.delta_x[0];
       const double dy = bp->reposition.delta_x[1];
       const double dz = bp->reposition.delta_x[2];
-      const double d = sqrt(dx * dx + dy * dy + dz * dz);
+      const double d = sqrt(dx * dx + dy * dy + dz * dz) * cosmo->a;
 
       /* Exclude the pathological case of repositioning by zero distance */
       if (d > 0) {
