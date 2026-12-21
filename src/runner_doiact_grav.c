@@ -1079,12 +1079,215 @@ static INLINE void runner_dopair_grav_pp_truncated(
   }
 }
 
+/*! Number of particles gathered together before evaluating the M2P kernel.
+ * This must be a multiple of the vector length. */
+#define runner_grav_pm_pack_size (16 * VEC_SIZE)
+
+/**
+ * @brief Computes the gravity interactions between the particles of a cell that
+ * can use the multipole of the other cell and that multipole.
+ *
+ * The calculation is performed using the pre-filled #gravity_cache structure.
+ *
+ * Testing whether a particle has to be updated within the loop evaluating the
+ * M2P kernel prevents the compiler from vectorizing it. We hence first gather
+ * the particles to update in contiguous arrays, then evaluate the kernel for
+ * all of them, and finally add the results to the cache.
+ *
+ * @param ci_cache #gravity_cache contaning the particles to be updated.
+ * @param gcount_padded_i The number of particles in the cell i padded to the
+ * vector length.
+ * @param CoM_j Position of the #multipole in #cell j.
+ * @param multi_j The #multipole in #cell j.
+ * @param periodic Is the calculation using periodic BCs ?
+ * @param truncated Are we using the truncated potential ?
+ * @param dim The size of the simulation volume.
+ * @param r_s_inv The inverse of the gravity-mesh smoothing-scale (only used
+ * for the truncated potential).
+ *
+ * @param e The #engine (for debugging checks only).
+ * @param gparts_i The #gpart in cell i (for debugging checks only).
+ * @param gcount_i The number of particles in the cell i (for debugging checks
+ * only).
+ * @param cj The #cell j (for debugging checks only).
+ */
+__attribute__((always_inline)) static INLINE void runner_dopair_grav_pm(
+    struct gravity_cache *ci_cache, const int gcount_padded_i,
+    const float CoM_j[3], const struct multipole *restrict multi_j,
+    const int periodic, const int truncated, const float dim[3],
+    const float r_s_inv, const struct engine *restrict e,
+    struct gpart *restrict gparts_i, const int gcount_i,
+    const struct cell *restrict cj) {
+
+  /* Make the compiler understand we are in happy vectorization land */
+  swift_declare_aligned_ptr(float, x, ci_cache->x, SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(float, y, ci_cache->y, SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(float, z, ci_cache->z, SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(float, epsilon, ci_cache->epsilon,
+                            SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(float, a_x, ci_cache->a_x, SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(float, a_y, ci_cache->a_y, SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(float, a_z, ci_cache->a_z, SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(float, pot, ci_cache->pot, SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(int, active, ci_cache->active,
+                            SWIFT_CACHE_ALIGNMENT);
+  swift_declare_aligned_ptr(int, use_mpole, ci_cache->use_mpole,
+                            SWIFT_CACHE_ALIGNMENT);
+  swift_assume_size(gcount_padded_i, VEC_SIZE);
+
+  const float multi_epsilon = multi_j->max_softening;
+
+  /* Particles gathered from the cache and the result of their interaction */
+  int index[runner_grav_pm_pack_size];
+  float x_i[runner_grav_pm_pack_size] SWIFT_CACHE_ALIGN;
+  float y_i[runner_grav_pm_pack_size] SWIFT_CACHE_ALIGN;
+  float z_i[runner_grav_pm_pack_size] SWIFT_CACHE_ALIGN;
+  float h_i[runner_grav_pm_pack_size] SWIFT_CACHE_ALIGN;
+  float f_x[runner_grav_pm_pack_size] SWIFT_CACHE_ALIGN;
+  float f_y[runner_grav_pm_pack_size] SWIFT_CACHE_ALIGN;
+  float f_z[runner_grav_pm_pack_size] SWIFT_CACHE_ALIGN;
+  float pot_ij[runner_grav_pm_pack_size] SWIFT_CACHE_ALIGN;
+
+  /* Loop over all particles in ci... */
+  int pid = 0;
+  while (pid < gcount_padded_i) {
+
+    /* Gather the next particles that need updating */
+    int count = 0;
+    for (; pid < gcount_padded_i && count < runner_grav_pm_pack_size; pid++) {
+
+      /* Skip inactive particles */
+      if (!active[pid]) continue;
+
+      /* Skip particle that cannot use the multipole */
+      if (!use_mpole[pid]) continue;
+
+#ifdef SWIFT_DEBUG_CHECKS
+      if (pid >= gcount_i) error("Adding forces to padded particle");
+
+      /* The gravity_cache are sometimes allocated with more
+         place than required => flag with mass=0 */
+      if (gparts_i[pid].time_bin == time_bin_not_created &&
+          ci_cache->m[pid] != 0.) {
+        error("Found an extra gpart in the gravity interaction");
+      }
+
+      if (!gpart_is_active(&gparts_i[pid], e))
+        error("Inactive particle went through the cache");
+
+      /* Check that particles have been drifted to the current time */
+      if (gparts_i[pid].ti_drift != e->ti_current)
+        error("gpi not drifted to current time");
+
+      /* Check that we are not updated an inhibited particle */
+      if (gpart_is_inhibited(&gparts_i[pid], e))
+        error("Updating an inhibited particle!");
+
+      /* Check that the particle was initialised */
+      if (gparts_i[pid].initialised == 0)
+        error("Adding forces to an un-initialised gpart.");
+
+      /* Check that the particle was allowed to use the multipole */
+      float r_x = CoM_j[0] - x[pid];
+      float r_y = CoM_j[1] - y[pid];
+      float r_z = CoM_j[2] - z[pid];
+      if (periodic) {
+        r_x = nearestf(r_x, dim[0]);
+        r_y = nearestf(r_y, dim[1]);
+        r_z = nearestf(r_z, dim[2]);
+      }
+      const float r2_check = r_x * r_x + r_y * r_y + r_z * r_z;
+      if (!gravity_M2P_accept(e->gravity_properties, &gparts_i[pid],
+                              cj->grav.multipole, r2_check * 1.01, periodic))
+        error("use_mpole[i] set when M2P accept fails");
+#endif
+
+      index[count] = pid;
+      x_i[count] = x[pid];
+      y_i[count] = y[pid];
+      z_i[count] = z[pid];
+      h_i[count] = max(epsilon[pid], multi_epsilon);
+      count++;
+    }
+
+    /* Nothing left to do? */
+    if (count == 0) break;
+
+    /* Pad to the vector length using copies of a valid particle */
+    int count_padded = count;
+    while (count_padded % VEC_SIZE != 0) {
+      x_i[count_padded] = x_i[0];
+      y_i[count_padded] = y_i[0];
+      z_i[count_padded] = z_i[0];
+      h_i[count_padded] = h_i[0];
+      count_padded++;
+    }
+    swift_assume_size(count_padded, VEC_SIZE);
+
+    /* Interact!
+     * Note that skipping particles here would prevent the vectorization. */
+#if !defined(SWIFT_DEBUG_CHECKS) && _OPENMP >= 201307
+#pragma omp simd
+#endif
+    for (int i = 0; i < count_padded; i++) {
+
+      /* Distance to the Multipole */
+      float dx = CoM_j[0] - x_i[i];
+      float dy = CoM_j[1] - y_i[i];
+      float dz = CoM_j[2] - z_i[i];
+
+      /* Apply periodic BCs? */
+      if (periodic) {
+        dx = nearestf(dx, dim[0]);
+        dy = nearestf(dy, dim[1]);
+        dz = nearestf(dz, dim[2]);
+      }
+
+      const float r2 = dx * dx + dy * dy + dz * dz;
+      const float h_inv_i = 1.f / h_i[i];
+
+      if (truncated) {
+        runner_iact_grav_pm_truncated(dx, dy, dz, r2, h_i[i], h_inv_i, r_s_inv,
+                                      multi_j, &f_x[i], &f_y[i], &f_z[i],
+                                      &pot_ij[i]);
+      } else {
+        runner_iact_grav_pm_full(dx, dy, dz, r2, h_i[i], h_inv_i, multi_j,
+                                 &f_x[i], &f_y[i], &f_z[i], &pot_ij[i]);
+      }
+    }
+
+    /* Store everything back in the cache (ignoring the padding) */
+    for (int i = 0; i < count; i++) {
+
+      a_x[index[i]] += f_x[i];
+      a_y[index[i]] += f_y[i];
+      a_z[index[i]] += f_z[i];
+      pot[index[i]] += pot_ij[i];
+
+#ifdef SWIFT_DEBUG_CHECKS
+      /* Update the interaction counter */
+      accumulate_add_ll(&gparts_i[index[i]].num_interacted,
+                        cj->grav.multipole->m_pole.num_gpart);
+#endif
+
+#ifdef SWIFT_GRAVITY_FORCE_CHECKS
+      /* Update the M2P interaction counter and forces. */
+      accumulate_add_ll(&gparts_i[index[i]].num_interacted_m2p,
+                        cj->grav.multipole->m_pole.num_gpart);
+      accumulate_add_f(&gparts_i[index[i]].a_grav_m2p[0], f_x[i]);
+      accumulate_add_f(&gparts_i[index[i]].a_grav_m2p[1], f_y[i]);
+      accumulate_add_f(&gparts_i[index[i]].a_grav_m2p[2], f_z[i]);
+#endif
+    }
+  }
+}
+
 /**
  * @brief Compute the gravity interactions between all particles
  * of a cell and the multipole of the other cell.
  *
- * The calculation is performedusing the pre-filled
- * #gravity_cache structure. The loop over the i cache should auto-vectorize.
+ * The calculation is performed using the pre-filled
+ * #gravity_cache structure. See runner_dopair_grav_pm() for the details.
  *
  * @param ci_cache #gravity_cache contaning the particles to be updated.
  * @param gcount_padded_i The number of particles in the cell i padded to the
@@ -1107,128 +1310,17 @@ static INLINE void runner_dopair_grav_pm_full(
     struct gpart *restrict gparts_i, const int gcount_i,
     const struct cell *restrict cj) {
 
-  /* Make the compiler understand we are in happy vectorization land */
-  swift_declare_aligned_ptr(float, x, ci_cache->x, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, y, ci_cache->y, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, z, ci_cache->z, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, epsilon, ci_cache->epsilon,
-                            SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, a_x, ci_cache->a_x, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, a_y, ci_cache->a_y, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, a_z, ci_cache->a_z, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, pot, ci_cache->pot, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(int, active, ci_cache->active,
-                            SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(int, use_mpole, ci_cache->use_mpole,
-                            SWIFT_CACHE_ALIGNMENT);
-  swift_assume_size(gcount_padded_i, VEC_SIZE);
-
-  const float multi_epsilon = multi_j->max_softening;
-
-  /* Loop over all particles in ci... */
-#if !defined(SWIFT_DEBUG_CHECKS) && !defined(SWIFT_GRAVITY_FORCE_CHECKS) && \
-    _OPENMP >= 201307
-#pragma omp simd
-#endif
-  for (int pid = 0; pid < gcount_padded_i; pid++) {
-
-    /* Skip inactive particles */
-    if (!active[pid]) continue;
-
-    /* Skip particle that cannot use the multipole */
-    if (!use_mpole[pid]) continue;
-
-#ifdef SWIFT_DEBUG_CHECKS
-    /* The gravity_cache are sometimes allocated with more
-       place than required => flag with mass=0 */
-    if (gparts_i[pid].time_bin == time_bin_not_created &&
-        ci_cache->m[pid] != 0.) {
-      error("Found an extra gpart in the gravity interaction");
-    }
-
-    if (pid < gcount_i && !gpart_is_active(&gparts_i[pid], e))
-      error("Active particle went through the cache");
-
-    /* Check that particles have been drifted to the current time */
-    if (gparts_i[pid].ti_drift != e->ti_current)
-      error("gpi not drifted to current time");
-
-    /* Check that we are not updated an inhibited particle */
-    if (gpart_is_inhibited(&gparts_i[pid], e))
-      error("Updating an inhibited particle!");
-
-    /* Check that the particle was initialised */
-    if (gparts_i[pid].initialised == 0)
-      error("Adding forces to an un-initialised gpart.");
-
-    if (pid >= gcount_i) error("Adding forces to padded particle");
-#endif
-
-    const float x_i = x[pid];
-    const float y_i = y[pid];
-    const float z_i = z[pid];
-
-    /* Some powers of the softening length */
-    const float h_i = max(epsilon[pid], multi_epsilon);
-    const float h_inv_i = 1.f / h_i;
-
-    /* Distance to the Multipole */
-    float dx = CoM_j[0] - x_i;
-    float dy = CoM_j[1] - y_i;
-    float dz = CoM_j[2] - z_i;
-
-    /* Apply periodic BCs? */
-    if (periodic) {
-      dx = nearestf(dx, dim[0]);
-      dy = nearestf(dy, dim[1]);
-      dz = nearestf(dz, dim[2]);
-    }
-
-    const float r2 = dx * dx + dy * dy + dz * dz;
-
-#ifdef SWIFT_DEBUG_CHECKS
-    if (!gravity_M2P_accept(e->gravity_properties, &gparts_i[pid],
-                            cj->grav.multipole, r2 * 1.01, periodic))
-      error("use_mpole[i] set when M2P accept fails");
-#endif
-
-    /* Interact! */
-    float f_x, f_y, f_z, pot_ij;
-    runner_iact_grav_pm_full(dx, dy, dz, r2, h_i, h_inv_i, multi_j, &f_x, &f_y,
-                             &f_z, &pot_ij);
-
-    /* Store it back */
-    a_x[pid] += f_x;
-    a_y[pid] += f_y;
-    a_z[pid] += f_z;
-    pot[pid] += pot_ij;
-
-#ifdef SWIFT_DEBUG_CHECKS
-    /* Update the interaction counter */
-    if (pid < gcount_i)
-      accumulate_add_ll(&gparts_i[pid].num_interacted,
-                        cj->grav.multipole->m_pole.num_gpart);
-#endif
-
-#ifdef SWIFT_GRAVITY_FORCE_CHECKS
-    /* Update the M2P interaction counter and forces. */
-    if (pid < gcount_i) {
-      accumulate_add_ll(&gparts_i[pid].num_interacted_m2p,
-                        cj->grav.multipole->m_pole.num_gpart);
-      accumulate_add_f(&gparts_i[pid].a_grav_m2p[0], f_x);
-      accumulate_add_f(&gparts_i[pid].a_grav_m2p[1], f_y);
-      accumulate_add_f(&gparts_i[pid].a_grav_m2p[2], f_z);
-    }
-#endif
-  }
+  runner_dopair_grav_pm(ci_cache, gcount_padded_i, CoM_j, multi_j, periodic,
+                        /*truncated=*/0, dim, /*r_s_inv=*/0.f, e, gparts_i,
+                        gcount_i, cj);
 }
 
 /**
  * @brief Compute the gravity interactions between all particles
  * of a cell and the multipole of the other cell.
  *
- * The calculation is performedusing the pre-filled
- * #gravity_cache structure. The loop over the i cache should auto-vectorize.
+ * The calculation is performed using the pre-filled
+ * #gravity_cache structure. See runner_dopair_grav_pm() for the details.
  *
  * This function only makes sense in periodic BCs.
  *
@@ -1258,118 +1350,9 @@ static INLINE void runner_dopair_grav_pm_truncated(
     error("Calling truncated PP function in non-periodic setup.");
 #endif
 
-  /* Make the compiler understand we are in happy vectorization land */
-  swift_declare_aligned_ptr(float, x, ci_cache->x, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, y, ci_cache->y, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, z, ci_cache->z, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, epsilon, ci_cache->epsilon,
-                            SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, a_x, ci_cache->a_x, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, a_y, ci_cache->a_y, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, a_z, ci_cache->a_z, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(float, pot, ci_cache->pot, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(int, active, ci_cache->active,
-                            SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(int, use_mpole, ci_cache->use_mpole,
-                            SWIFT_CACHE_ALIGNMENT);
-  swift_assume_size(gcount_padded_i, VEC_SIZE);
-
-  const float multi_epsilon = multi_j->max_softening;
-
-  /* Loop over all particles in ci... */
-#if !defined(SWIFT_DEBUG_CHECKS) && !defined(SWIFT_GRAVITY_FORCE_CHECKS) && \
-    _OPENMP >= 201307
-#pragma omp simd
-#endif
-  for (int pid = 0; pid < gcount_padded_i; pid++) {
-
-    /* Skip inactive particles */
-    if (!active[pid]) continue;
-
-    /* Skip particle that cannot use the multipole */
-    if (!use_mpole[pid]) continue;
-
-#ifdef SWIFT_DEBUG_CHECKS
-    /* The gravity_cache are sometimes allocated with more
-       place than required => flag with mass=0 */
-    if (gparts_i[pid].time_bin == time_bin_not_created &&
-        ci_cache->m[pid] != 0.) {
-      error("Found an extra gpart in the gravity interaction");
-    }
-
-    if (pid < gcount_i && !gpart_is_active(&gparts_i[pid], e))
-      error("Active particle went through the cache");
-
-    /* Check that particles have been drifted to the current time */
-    if (gparts_i[pid].ti_drift != e->ti_current)
-      error("gpi not drifted to current time");
-
-    /* Check that we are not updated an inhibited particle */
-    if (gpart_is_inhibited(&gparts_i[pid], e))
-      error("Updating an inhibited particle!");
-
-    /* Check that the particle was initialised */
-    if (gparts_i[pid].initialised == 0)
-      error("Adding forces to an un-initialised gpart.");
-
-    if (pid >= gcount_i) error("Adding forces to padded particle");
-#endif
-
-    const float x_i = x[pid];
-    const float y_i = y[pid];
-    const float z_i = z[pid];
-
-    /* Some powers of the softening length */
-    const float h_i = max(epsilon[pid], multi_epsilon);
-    const float h_inv_i = 1.f / h_i;
-
-    /* Distance to the Multipole */
-    float dx = CoM_j[0] - x_i;
-    float dy = CoM_j[1] - y_i;
-    float dz = CoM_j[2] - z_i;
-
-    /* Apply periodic BCs */
-    dx = nearestf(dx, dim[0]);
-    dy = nearestf(dy, dim[1]);
-    dz = nearestf(dz, dim[2]);
-
-    const float r2 = dx * dx + dy * dy + dz * dz;
-
-#ifdef SWIFT_DEBUG_CHECKS
-    if (!gravity_M2P_accept(e->gravity_properties, &gparts_i[pid],
-                            cj->grav.multipole, r2 * 1.01, /*periodic=*/1))
-      error("use_mpole[i] set when M2P accept fails");
-#endif
-
-    /* Interact! */
-    float f_x, f_y, f_z, pot_ij;
-    runner_iact_grav_pm_truncated(dx, dy, dz, r2, h_i, h_inv_i, r_s_inv,
-                                  multi_j, &f_x, &f_y, &f_z, &pot_ij);
-
-    /* Store it back */
-    a_x[pid] += f_x;
-    a_y[pid] += f_y;
-    a_z[pid] += f_z;
-    pot[pid] += pot_ij;
-
-#ifdef SWIFT_DEBUG_CHECKS
-    /* Update the interaction counter */
-    if (pid < gcount_i)
-      accumulate_add_ll(&gparts_i[pid].num_interacted,
-                        cj->grav.multipole->m_pole.num_gpart);
-#endif
-
-#ifdef SWIFT_GRAVITY_FORCE_CHECKS
-    /* Update the M2P interaction counter and forces. */
-    if (pid < gcount_i) {
-      accumulate_add_ll(&gparts_i[pid].num_interacted_m2p,
-                        cj->grav.multipole->m_pole.num_gpart);
-      accumulate_add_f(&gparts_i[pid].a_grav_m2p[0], f_x);
-      accumulate_add_f(&gparts_i[pid].a_grav_m2p[1], f_y);
-      accumulate_add_f(&gparts_i[pid].a_grav_m2p[2], f_z);
-    }
-#endif
-  }
+  runner_dopair_grav_pm(ci_cache, gcount_padded_i, CoM_j, multi_j,
+                        /*periodic=*/1, /*truncated=*/1, dim, r_s_inv, e,
+                        gparts_i, gcount_i, cj);
 }
 
 /**

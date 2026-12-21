@@ -203,6 +203,7 @@ tests/testGravityDerivatives
 tests/testGravitySpeed
 tests/testPotentialSelf
 tests/testPotentialPair
+tests/testGravityM2P
 tests/testEOS
 tests/testEOS*.txt
 tests/testEOS*.png
