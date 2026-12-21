@@ -485,7 +485,9 @@ __attribute__((nonnull)) INLINE static int gravity_multipole_equal(
   const double v2 = ma->vel[0] * ma->vel[0] + ma->vel[1] * ma->vel[1] +
                     ma->vel[2] * ma->vel[2];
 
+#if SELF_GRAVITY_MULTIPOLE_ORDER > 1
   const double r_max = 0.5 * (ga->r_max + gb->r_max);
+#endif
 
 #ifdef SWIFT_DEBUG_CHECKS
   const int size = ma->num_gpart;
@@ -565,15 +567,12 @@ __attribute__((nonnull)) INLINE static int gravity_multipole_equal(
   if (ma->num_gpart == 1) return 1;
 #endif
 
-#if SELF_GRAVITY_MULTIPOLE_ORDER > 0
-  /* Order of magnitude of the 1st order terms */
-  const float order1_norm = order0_norm * r_max;
-
-  /* Nothing to do here as 1st order m-poles don't exist
+  /* Nothing to do for the 1st order terms as these m-poles don't exist
    * All 0 by definition. */
-#endif
+
 #if SELF_GRAVITY_MULTIPOLE_ORDER > 1
-  /* Order of magnitude of the 2nd order terms */
+  /* Order of magnitude of the 1st and 2nd order terms */
+  const float order1_norm = order0_norm * r_max;
   const float order2_norm = order1_norm * r_max;
 
   /* Compare 2nd order terms above 0.1% of expected order of magnitude */
@@ -1037,7 +1036,9 @@ __attribute__((nonnull)) INLINE static int gravity_multipole_equal(
 __attribute__((nonnull)) INLINE static void gravity_multipole_compute_power(
     struct multipole *m) {
 
+#if SELF_GRAVITY_MULTIPOLE_ORDER > 1
   double power[SELF_GRAVITY_MULTIPOLE_ORDER + 1] = {0.};
+#endif
 
   /* 0th order terms */
   m->power[0] = m->M_000;
@@ -1241,15 +1242,13 @@ __attribute__((nonnull)) INLINE static void gravity_P2M(
     min_delta_vel[1] = min(gparts[k].v_full[1], min_delta_vel[1]);
     min_delta_vel[2] = min(gparts[k].v_full[2], min_delta_vel[2]);
 
-#if SELF_GRAVITY_MULTIPOLE_ORDER > 0
-    const double m = gparts[k].mass;
-
     /* 1st order terms */
     /* M_100 += -m * X_100(dx); */
     /* M_010 += -m * X_010(dx); */
     /* M_001 += -m * X_001(dx); */
-#endif
+
 #if SELF_GRAVITY_MULTIPOLE_ORDER > 1
+    const double m = gparts[k].mass;
 
     /* 2nd order terms */
     M_200 += m * X_200(dx);
@@ -1447,7 +1446,7 @@ __attribute__((nonnull)) INLINE static void gravity_M2M(
   /* Shift 0th order term */
   m_a->M_000 = m_b->M_000;
 
-#if SELF_GRAVITY_MULTIPOLE_ORDER > 0
+#if SELF_GRAVITY_MULTIPOLE_ORDER > 1
   const double dx[3] = {pos_a[0] - pos_b[0], pos_a[1] - pos_b[1],
                         pos_a[2] - pos_b[2]};
 
@@ -1455,8 +1454,6 @@ __attribute__((nonnull)) INLINE static void gravity_M2M(
   // m_a->M_100 = m_b->M_100 + X_100(dx) * m_b->M_000;
   // m_a->M_010 = m_b->M_010 + X_010(dx) * m_b->M_000;
   // m_a->M_001 = m_b->M_001 + X_001(dx) * m_b->M_000;
-#endif
-#if SELF_GRAVITY_MULTIPOLE_ORDER > 1
 
   /* Shift 2nd order terms (1st order mpole (all 0) commented out) */
   m_a->M_002 =

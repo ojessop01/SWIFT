@@ -200,6 +200,7 @@ tests/testDump
 tests/testCSDS
 tests/benchmarkInteractions
 tests/testGravityDerivatives
+tests/testMultipoleDerivatives
 tests/testGravitySpeed
 tests/testPotentialSelf
 tests/testPotentialPair

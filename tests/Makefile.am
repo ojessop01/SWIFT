@@ -33,7 +33,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testParser.sh test125cells.sh test125cellsPerturbed.sh test125cellsInactive.sh testFFT \
         testAdiabaticIndex testRandom testRandomSpacing testRandomPoisson testErfc \
         testThreadpool testDump testCSDS testInteractions.sh \
-        testGravityDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
+        testGravityDerivatives testMultipoleDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
         testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
         testCbrt testCosmologyAccuracy testRandomCone testOutputList testFormat.sh \
         test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
@@ -50,7 +50,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
          testSymmetry testDistance testThreadpool testRandomSpacing testErfc \
          testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone \
          testRiemannHLLC testDump testCSDS \
-		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
+		 testPeriodicBC testGravityDerivatives testMultipoleDerivatives testPotentialSelf testPotentialPair testEOS \
 		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testOutputList \
 		 test27cellsStars test27cellsStars_subset testCooling testComovingCooling testFeedback \
 		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testMeshGravityRebuildCheck \
@@ -163,6 +163,8 @@ testExp_SOURCES = testExp.c
 testErfc_SOURCES = testErfc.c
 
 testGravityDerivatives_SOURCES = testGravityDerivatives.c
+
+testMultipoleDerivatives_SOURCES = testMultipoleDerivatives.c
 
 testGravitySpeed_SOURCES = testGravitySpeed.c
 
