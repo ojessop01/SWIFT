@@ -96,6 +96,7 @@ void swift_ost_store_copy(struct swift_ost_store *ost_infos_src,
  * @param ost_infos pointer to the storage structure.
  */
 void swift_ost_store_init(struct swift_ost_store *ost_infos) {
+  bzero(ost_infos, sizeof(struct swift_ost_store));
 #ifdef HAVE_LUSTREAPI
   swift_ost_store_alloc(ost_infos, PREALLOC);
   ost_infos->count = 0;
