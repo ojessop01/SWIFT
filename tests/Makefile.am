@@ -39,7 +39,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
         testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
         testNeutrinoFermiDirac \
-        testLog testDistance testTimeline testSymmetricMatrix testHydroLinearGradients \
+        testLog testDistance testTimeline testDisplacementTimestep testSymmetricMatrix testHydroLinearGradients \
         testSymmetry testFuseConservation testFusePrepareForce testSortShiftBound testCompression
 
 # List of test programs to compile
@@ -55,7 +55,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
 		 test27cellsStars test27cellsStars_subset testCooling testComovingCooling testFeedback \
 		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testMeshGravityRebuildCheck \
 		 testNeutrinoCosmology \
-		 testNeutrinoFermiDirac testLog testTimeline testSymmetricMatrix \
+		 testNeutrinoFermiDirac testLog testTimeline testDisplacementTimestep testSymmetricMatrix \
 		 testHydroLinearGradients testFuseConservation testFusePrepareForce testSortShiftBound testCompression
 
 # Rebuild tests when SWIFT is updated.
@@ -185,6 +185,8 @@ testHashmap_SOURCES = testHashmap.c
 testLog_SOURCES = testLog.c
 
 testTimeline_SOURCES = testTimeline.c
+
+testDisplacementTimestep_SOURCES = testDisplacementTimestep.c
 
 testHydroMPIrules_SOURCES = testHydroMPIrules.c
 

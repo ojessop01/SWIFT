@@ -3884,7 +3884,7 @@ void engine_recompute_displacement_constraint(struct engine *e) {
                                         0.f,
                                         e->s->sum_sink_vel_norm,
                                         e->s->sum_spart_vel_norm,
-                                        e->s->sum_spart_vel_norm,
+                                        e->s->sum_bpart_vel_norm,
                                         0.f};
 #ifdef WITH_MPI
     MPI_Allreduce(MPI_IN_PLACE, vel_norm, swift_type_count, MPI_FLOAT, MPI_SUM,
@@ -3892,8 +3892,8 @@ void engine_recompute_displacement_constraint(struct engine *e) {
 #endif
 
     /* Get the counts of each particle types */
-    const long long total_nr_baryons =
-        e->total_nr_parts + e->total_nr_sparts + e->total_nr_bparts;
+    const long long total_nr_baryons = e->total_nr_parts + e->total_nr_sinks +
+                                       e->total_nr_sparts + e->total_nr_bparts;
     const long long total_nr_dm_gparts =
         e->total_nr_gparts - e->total_nr_DM_background_gparts -
         e->total_nr_neutrino_gparts - total_nr_baryons;
