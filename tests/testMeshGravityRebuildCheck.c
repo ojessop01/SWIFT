@@ -126,9 +126,9 @@ int main(int argc, char *argv[]) {
 
   const double width[3] = {1.0, 1.0, 1.0};
   const double loc_i[3] = {0.0, 0.0, 0.0};
-  const double loc_j[3] = {3.4, 0.0, 0.0};
+  const double loc_j[3] = {3.6, 0.0, 0.0};
   const double x_i[3] = {0.5, 0.5, 0.5};
-  const double x_j[3] = {3.5, 0.5, 0.5};
+  const double x_j[3] = {3.7, 0.5, 0.5};
 
   /* Build two leaf cells with one particle each for mesh criterion checks. */
   setup_cell(&ci, loc_i, width, x_i);
@@ -159,12 +159,12 @@ int main(int argc, char *argv[]) {
       error("dx_max not zeroed for cj: %e", cj.grav.multipole->dx_max[k]);
   }
 
-  /* At rebuild, the minimal distance with dx_max should be below the mesh
+  /* At rebuild, the minimal distance with dx_max should be above the mesh
    * cutoff so the mesh criterion is satisfied. */
   const double max_distance2 = mesh.r_cut_max * mesh.r_cut_max;
   const double min_radius2_rebuild =
       cell_min_dist2_with_max_dx(&ci, &cj, s.periodic, s.dim);
-  if (min_radius2_rebuild >= max_distance2)
+  if (min_radius2_rebuild <= max_distance2)
     error(
         "Cells should be able to use the mesh at rebuild: min_radius2=%e "
         "max_distance2=%e",
@@ -188,11 +188,11 @@ int main(int argc, char *argv[]) {
   if (cj.grav.multipole->dx_max[1] <= 0.f)
     error("dx_max did not increase after drift for cj");
 
-  /* After drift, the minimal distance with dx_max should exceed the mesh
+  /* After drift, the minimal distance with dx_max should be below the mesh
    * cutoff so the mesh criterion is no longer satisfied. */
   const double min_radius2_drift =
       cell_min_dist2_with_max_dx(&ci, &cj, s.periodic, s.dim);
-  if (min_radius2_drift <= max_distance2)
+  if (min_radius2_drift >= max_distance2)
     error(
         "dx_max large enough to need pair task but mesh rebuild not flagged: "
         "min_radius2=%e max_distance2=%e",
