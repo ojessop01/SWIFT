@@ -232,7 +232,8 @@ __attribute__((always_inline)) INLINE static float external_gravity_timestep(
 
     float a = sqrtf(ax * ax + ay * ay + az * az);
 
-    time_step = min(time_step, potential->df_timestep_mult * v / a);
+    if (v > 0.f && a > 0.f)
+      time_step = min(time_step, potential->df_timestep_mult * v / a);
   }
 
   return max(time_step, potential->mintime);
@@ -400,10 +401,13 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
     float density =
         external_gravity_get_density(dx, dy, dz, time, potential, phys_const);
 
+    /* There is no friction for a particle at rest */
+    const double v_inv = v > 0.f ? 1. / v : 0.;
+
     /* Final factor (Binney & Tremaine 2008, eq. 8.7) */
     float dyn_fric_timescale_inv =
-        -4 * M_PI * integer_pow(phys_const->const_newton_G, 2) /
-        integer_pow(v, 3) * density * potential->df_lnLambda * amp1 *
+        -4 * M_PI * integer_pow(phys_const->const_newton_G, 2) *
+        integer_pow(v_inv, 3) * density * potential->df_lnLambda * amp1 *
         potential->df_satellite_mass;
 
     /* Sanity check */
