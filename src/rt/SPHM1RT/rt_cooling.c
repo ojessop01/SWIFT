@@ -438,7 +438,7 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
       icount += 1;
     }
     if (coolingon == 1) {
-      u_cgs = (double)NV_Ith_S(y, icount);
+      u_new_cgs = (double)NV_Ith_S(y, icount);
       icount += 1;
     }
 
