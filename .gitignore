@@ -162,6 +162,7 @@ tests/testDistance
 tests/testHydroMPIrules
 tests/testMaths
 tests/testAtomic
+tests/testAddSink
 tests/testRandom
 tests/testRandomSpacing
 tests/testRandomPoisson
