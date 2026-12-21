@@ -211,8 +211,14 @@ int engine_dump_restarts(struct engine *e, const int drifted_all,
 
   /* Are any of the conditions to fully stop a run met? */
   const int end_run_time = e->runtime > e->restart_max_hours_runtime;
-  const int stop_file = (e->step % e->restart_stop_steps == 0 &&
-                         restart_stop_now(e->restart_dir, 0));
+  int stop_file = (e->step % e->restart_stop_steps == 0 &&
+                   restart_stop_now(e->restart_dir, 0));
+
+#ifdef WITH_MPI
+  /* Synchronize this check from rank 0 (the file may not be visible from all
+   * the ranks at the same time). */
+  MPI_Bcast(&stop_file, 1, MPI_INT, 0, MPI_COMM_WORLD);
+#endif
 
   /* Exit run when told to */
   const int exit_run = (end_run_time || stop_file);
