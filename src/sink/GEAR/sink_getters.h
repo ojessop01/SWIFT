@@ -168,6 +168,7 @@ sink_compute_angular_momenta_criterion(
   const float dx_physical[3] = {dx[0] * cosmo->a, dx[1] * cosmo->a,
                                 dx[2] * cosmo->a};
   const float r_physical = r * cosmo->a;
+  const float r_cut_physical = r_cut_i * cosmo->a;
 
   /* Momentum check------------------------------------------------------- */
   /* Relative momentum of the gas */
@@ -185,7 +186,9 @@ sink_compute_angular_momenta_criterion(
       grav_props->G_Newton * mass_i / (r_physical * r_physical * r_physical);
 
   /*Keplerian angular momentum squared */
-  *L2_kepler = (r_cut_i * r_cut_i * r_cut_i * r_cut_i) * omega_acc_2;
+  *L2_kepler =
+      (r_cut_physical * r_cut_physical * r_cut_physical * r_cut_physical) *
+      omega_acc_2;
 }
 
 /**
