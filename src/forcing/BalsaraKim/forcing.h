@@ -114,9 +114,9 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
     const int periodic = s->periodic;
     const double dim[3] = {s->dim[0], s->dim[1], s->dim[2]};
 
-    double dx = SN_loc[0] - p->x[0];
-    double dy = SN_loc[1] - p->x[1];
-    double dz = SN_loc[2] - p->x[2];
+    double dx = p->x[0] - SN_loc[0];
+    double dy = p->x[1] - SN_loc[1];
+    double dz = p->x[2] - SN_loc[2];
 
     if (periodic) {
       dx = nearest(dx, dim[0]);
