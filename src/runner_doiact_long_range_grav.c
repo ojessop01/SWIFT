@@ -130,10 +130,16 @@ void runner_do_grav_long_range_periodic(struct runner *r, struct cell *ci,
   if (d > s->cdim[1] / 2) d = s->cdim[1] / 2;
   if (d > s->cdim[2] / 2) d = s->cdim[2] / 2;
 
+  /* With an even number of cells, the cell on the other side of the box can be
+   * reached in both directions. Make sure we only visit it once. Note that the
+   * box is always cubic here. */
+  const int d_m = d;
+  const int d_p = (2 * d == s->cdim[0]) ? d - 1 : d;
+
   /* Loop over plausibly useful cells */
-  for (int ii = top_i - d; ii <= top_i + d; ++ii) {
-    for (int jj = top_j - d; jj <= top_j + d; ++jj) {
-      for (int kk = top_k - d; kk <= top_k + d; ++kk) {
+  for (int ii = top_i - d_m; ii <= top_i + d_p; ++ii) {
+    for (int jj = top_j - d_m; jj <= top_j + d_p; ++jj) {
+      for (int kk = top_k - d_m; kk <= top_k + d_p; ++kk) {
 
         /* Box wrap */
         const int iii = (ii + s->cdim[0]) % s->cdim[0];
