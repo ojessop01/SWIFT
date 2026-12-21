@@ -784,10 +784,6 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
                              int verbose, int *celllist,
                              const int *cell_edge_offsets, int nedges) {
 
-  int res;
-  MPI_Comm comm;
-  MPI_Comm_dup(MPI_COMM_WORLD, &comm);
-
   /* Total number of cells. */
   int ncells = s->nr_cells;
 
@@ -796,6 +792,10 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
     for (int i = 0; i < ncells; i++) celllist[i] = 0;
     return;
   }
+
+  int res;
+  MPI_Comm comm;
+  MPI_Comm_dup(MPI_COMM_WORLD, &comm);
 
   /* We all get one of these with the same content. It defines the ranges of
    * vertices that are found on each rank. This contiguity constraint seems to
@@ -1289,6 +1289,7 @@ void partition_pick_parmetis(int nodeID, struct space *s, int nregions,
   free(xadj);
   swift_free("partition_adjncy_local", adjncy);
   free(regionid);
+  MPI_Comm_free(&comm);
 }
 #endif
 
