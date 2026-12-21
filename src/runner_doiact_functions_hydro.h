@@ -1617,7 +1617,7 @@ void DOPAIR1_BRANCH(struct runner *r, struct cell *ci, struct cell *cj,
   DOPAIR1_NAIVE(r, ci, cj, limit_min_h, limit_max_h);
 #elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) && \
     (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY)
-  if (!sort_is_corner(sid))
+  if (!sort_is_corner(sid) && !limit_min_h && !limit_max_h)
     runner_dopair1_density_vec(r, ci, cj, sid, shift);
   else
     DOPAIR1(r, ci, cj, limit_min_h, limit_max_h, sid, shift);
@@ -2360,7 +2360,7 @@ void DOPAIR2_BRANCH(struct runner *r, struct cell *ci, struct cell *cj,
   DOPAIR2_NAIVE(r, ci, cj, limit_min_h, limit_max_h);
 #elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) && \
     (FUNCTION_TASK_LOOP == TASK_LOOP_FORCE)
-  if (!sort_is_corner(sid))
+  if (!sort_is_corner(sid) && !limit_min_h && !limit_max_h)
     runner_dopair2_force_vec(r, ci, cj, sid, shift);
   else
     DOPAIR2(r, ci, cj, limit_min_h, limit_max_h, sid, shift);
@@ -2688,7 +2688,10 @@ void DOSELF1_BRANCH(struct runner *r, const struct cell *c,
   DOSELF1_NAIVE(r, c, limit_min_h, limit_max_h);
 #elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) && \
     (FUNCTION_TASK_LOOP == TASK_LOOP_DENSITY)
-  runner_doself1_density_vec(r, c);
+  if (!limit_min_h && !limit_max_h)
+    runner_doself1_density_vec(r, c);
+  else
+    DOSELF1(r, c, limit_min_h, limit_max_h);
 #else
   DOSELF1(r, c, limit_min_h, limit_max_h);
 #endif
@@ -3009,7 +3012,10 @@ void DOSELF2_BRANCH(struct runner *r, const struct cell *c,
   DOSELF2_NAIVE(r, c, limit_min_h, limit_max_h);
 #elif defined(WITH_VECTORIZATION) && defined(GADGET2_SPH) && \
     (FUNCTION_TASK_LOOP == TASK_LOOP_FORCE)
-  runner_doself2_force_vec(r, c);
+  if (!limit_min_h && !limit_max_h)
+    runner_doself2_force_vec(r, c);
+  else
+    DOSELF2(r, c, limit_min_h, limit_max_h);
 #else
   DOSELF2(r, c, limit_min_h, limit_max_h);
 #endif

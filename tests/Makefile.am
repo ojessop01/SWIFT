@@ -36,7 +36,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testGravityDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
         testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
         testCbrt testCosmologyAccuracy testRandomCone testOutputList testFormat.sh \
-        test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
+        test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules testHydroLimits \
         testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
         testNeutrinoFermiDirac \
         testLog testDistance testTimeline testSymmetricMatrix testHydroLinearGradients \
@@ -53,7 +53,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
 		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testOutputList \
 		 test27cellsStars test27cellsStars_subset testCooling testComovingCooling testFeedback \
-		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testMeshGravityRebuildCheck \
+		 testHashmap testAtomic testHydroMPIrules testHydroLimits testGravitySpeed testMeshGravityRebuildCheck \
 		 testNeutrinoCosmology \
 		 testNeutrinoFermiDirac testLog testTimeline testSymmetricMatrix \
 		 testHydroLinearGradients testFuseConservation testFusePrepareForce testSortShiftBound testCompression
@@ -187,6 +187,8 @@ testLog_SOURCES = testLog.c
 testTimeline_SOURCES = testTimeline.c
 
 testHydroMPIrules_SOURCES = testHydroMPIrules.c
+
+testHydroLimits_SOURCES = testHydroLimits.c
 
 # Tests that need an MPI launcher. Built with the MPI library and run through
 # the wrapper script (which skips them when no mpirun is available).
