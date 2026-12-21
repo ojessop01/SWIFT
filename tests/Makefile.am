@@ -35,7 +35,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testThreadpool testDump testCSDS testInteractions.sh \
         testGravityDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
         testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
-        testCbrt testCosmologyAccuracy testRandomCone testOutputList testFormat.sh \
+        testCbrt testCosmologyAccuracy testRandomCone testPhantomDiffusion testOutputList testFormat.sh \
         test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
         testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
         testNeutrinoFermiDirac \
@@ -48,7 +48,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
          testKernel testKernelAccuracy testFFT testInteractions testMaths \
          testRandom testExp \
          testSymmetry testDistance testThreadpool testRandomSpacing testErfc \
-         testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone \
+         testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone testPhantomDiffusion \
          testRiemannHLLC testDump testCSDS \
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
 		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testOutputList \
@@ -80,6 +80,8 @@ testRandomPoisson_SOURCES = testRandomPoisson.c
 testRandomSpacing_SOURCES = testRandomSpacing.c
 
 testRandomCone_SOURCES = testRandomCone.c
+
+testPhantomDiffusion_SOURCES = testPhantomDiffusion.c
 
 testReading_SOURCES = testReading.c
 

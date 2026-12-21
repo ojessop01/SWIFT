@@ -389,7 +389,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_force(
 
   const float v_diff =
       sqrtf(2.0 * fabsf(pressurei - pressurej) / (rhoi + rhoj)) +
-      dvdr_Hubble * r_inv;
+      fabsf(dvdr_Hubble * r_inv);
 
   const float alpha_diff = 0.5f * (pi->diffusion.alpha + pj->diffusion.alpha);
   /* wi_dx + wj_dx / 2 is F_ij */
@@ -519,7 +519,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_force(
   /* Diffusion term */
   const float v_diff =
       sqrtf(2.0 * fabsf(pressurei - pressurej) / (rhoi + rhoj)) +
-      dvdr_Hubble * r_inv;
+      fabsf(dvdr_Hubble * r_inv);
 
   const float alpha_diff = 0.5f * (pi->diffusion.alpha + pj->diffusion.alpha);
   /* wi_dx + wj_dx / 2 is F_ij */
