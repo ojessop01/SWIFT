@@ -571,7 +571,7 @@ __attribute__((always_inline)) INLINE static void hydro_end_density(
 
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
-      const float hubble_term = i == j ? hydro_dimension * cosmo->H : 0.f;
+      const float hubble_term = i == j ? cosmo->H : 0.f;
 
       p->viscosity.velocity_gradient[i][j] *= velocity_gradient_norm;
 
