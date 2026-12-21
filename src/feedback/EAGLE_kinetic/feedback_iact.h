@@ -438,7 +438,7 @@ runner_iact_nonsym_feedback_apply(
 
           /* In the absence of a kick event, store the unused kinetic energy
            * for heating */
-          E_kinetic_unused = 0.5 * energy_per_pair;
+          E_kinetic_unused += 0.5 * energy_per_pair;
         }
       }
     }
