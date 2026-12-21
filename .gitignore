@@ -160,6 +160,7 @@ tests/testSymmetry
 tests/testHydroLinearGradients
 tests/testDistance
 tests/testHydroMPIrules
+tests/testHydroTimeBins
 tests/testMaths
 tests/testAtomic
 tests/testRandom

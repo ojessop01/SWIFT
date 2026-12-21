@@ -1254,6 +1254,17 @@ void runner_doself2_force_vec(struct runner *r, const struct cell *restrict c) {
       /* If there are any interactions perform them. */
       if (vec_is_mask_true(v_doi_mask)) {
 
+        /* Update the minimal time-bin of the neighbours */
+        for (int bit_index = 0; bit_index < VEC_SIZE; bit_index++) {
+          if ((vec_is_mask_true(v_doi_mask) & (1 << bit_index)) &&
+              (pjd + bit_index < count)) {
+            const timebin_t ngb_bin = parts[pjd + bit_index].time_bin;
+            if (ngb_bin > 0)
+              pi->limiter_data.min_ngb_time_bin =
+                  min(pi->limiter_data.min_ngb_time_bin, ngb_bin);
+          }
+        }
+
         /* 1 / hj */
         const vector v_hj_inv = vec_reciprocal(hj);
 
@@ -2300,6 +2311,19 @@ void runner_dopair2_force_vec(struct runner *r, const struct cell *ci,
 
         /* If there are any interactions perform them. */
         if (vec_is_mask_true(v_doi_mask)) {
+
+          /* Update the minimal time-bin of the neighbours */
+          for (int bit_index = 0; bit_index < VEC_SIZE; bit_index++) {
+            if ((vec_is_mask_true(v_doi_mask) & (1 << bit_index)) &&
+                (pjd + bit_index < count_j)) {
+              const timebin_t ngb_bin =
+                  parts_j[sort_j[pjd + bit_index].i].time_bin;
+              if (ngb_bin > 0)
+                pi->limiter_data.min_ngb_time_bin =
+                    min(pi->limiter_data.min_ngb_time_bin, ngb_bin);
+            }
+          }
+
           vector v_hj_inv = vec_reciprocal(v_hj);
 
           runner_iact_nonsym_1_vec_force(
@@ -2451,6 +2475,20 @@ void runner_dopair2_force_vec(struct runner *r, const struct cell *ci,
 
         /* If there are any interactions perform them. */
         if (vec_is_mask_true(v_doj_mask)) {
+
+          /* Update the minimal time-bin of the neighbours */
+          for (int bit_index = 0; bit_index < VEC_SIZE; bit_index++) {
+            if ((vec_is_mask_true(v_doj_mask) & (1 << bit_index)) &&
+                (ci_cache_idx + first_pi + bit_index < count_i)) {
+              const timebin_t ngb_bin =
+                  parts_i[sort_i[ci_cache_idx + first_pi + bit_index].i]
+                      .time_bin;
+              if (ngb_bin > 0)
+                pj->limiter_data.min_ngb_time_bin =
+                    min(pj->limiter_data.min_ngb_time_bin, ngb_bin);
+            }
+          }
+
           vector v_hi_inv = vec_reciprocal(v_hi);
 
           runner_iact_nonsym_1_vec_force(
