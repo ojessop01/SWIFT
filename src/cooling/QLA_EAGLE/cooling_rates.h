@@ -177,9 +177,9 @@ __attribute__((always_inline)) INLINE double qla_eagle_convert_u_to_temp(
   /* Special case for temperatures below the start of the table */
   if (u_index == 0 && d_u == 0.f) {
 
-    /* The temperature is multiplied by u / 10^T[0]
-     * where T[0] is the first entry in the table */
-    log_10_T += log_10_u_cgs - cooling->Temp[0];
+    /* The temperature is multiplied by u / 10^Therm[0]
+     * where Therm[0] is the first entry in the table */
+    log_10_T += log_10_u_cgs - cooling->Therm[0];
   }
 
   return log_10_T;
