@@ -1001,9 +1001,9 @@ __attribute__((always_inline)) INLINE static double cell_min_dist2_with_max_dx(
                            fabs(nearest(ciz_max - cjz_min, dim[2])),
                            fabs(nearest(ciz_max - cjz_max, dim[2])));
 
-    const double dx_eff = dx + dx_maxi + dx_maxj;
-    const double dy_eff = dy + dy_maxi + dy_maxj;
-    const double dz_eff = dz + dz_maxi + dz_maxj;
+    const double dx_eff = fmax(dx - dx_maxi - dx_maxj, 0.);
+    const double dy_eff = fmax(dy - dy_maxi - dy_maxj, 0.);
+    const double dz_eff = fmax(dz - dz_maxi - dz_maxj, 0.);
     return dx_eff * dx_eff + dy_eff * dy_eff + dz_eff * dz_eff;
 
   } else {
@@ -1015,9 +1015,9 @@ __attribute__((always_inline)) INLINE static double cell_min_dist2_with_max_dx(
     const double dz = min4(fabs(ciz_min - cjz_min), fabs(ciz_min - cjz_max),
                            fabs(ciz_max - cjz_min), fabs(ciz_max - cjz_max));
 
-    const double dx_eff = dx + dx_maxi + dx_maxj;
-    const double dy_eff = dy + dy_maxi + dy_maxj;
-    const double dz_eff = dz + dz_maxi + dz_maxj;
+    const double dx_eff = fmax(dx - dx_maxi - dx_maxj, 0.);
+    const double dy_eff = fmax(dy - dy_maxi - dy_maxj, 0.);
+    const double dz_eff = fmax(dz - dz_maxi - dz_maxj, 0.);
     return dx_eff * dx_eff + dy_eff * dy_eff + dz_eff * dz_eff;
   }
 }
