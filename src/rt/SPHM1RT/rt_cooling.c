@@ -288,7 +288,7 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
 
     /* set radiation energy */
     float urad_new[RT_NGROUPS];
-    urad_new[0] = 0.f;
+    rt_get_physical_urad_multifrequency(p, cosmo, urad_new);
     if (fixphotondensity == 0) {
       for (int i = 0; i < 3; i++) {
         urad_new[i + 1] = 0.f;
@@ -475,7 +475,7 @@ void rt_do_thermochemistry(struct part *restrict p, struct xpart *restrict xp,
     }
     /* set radiation energy */
     float urad_new[RT_NGROUPS];
-    urad_new[0] = 0.f;
+    rt_get_physical_urad_multifrequency(p, cosmo, urad_new);
     if (fixphotondensity == 0) {
       for (int i = 0; i < 3; i++) {
         urad_new[i + 1] = 0.f;
