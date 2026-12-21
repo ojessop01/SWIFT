@@ -30,6 +30,7 @@
 #include "black_holes.h"
 #include "cell.h"
 #include "engine.h"
+#include "periodic.h"
 #include "timers.h"
 
 /**
@@ -382,9 +383,17 @@ void runner_do_bh_swallow(struct runner *r, struct cell *c, int timer) {
              * space's bpart list */
             lock_lock(&s->lock);
 
+            /* Use the closest periodic image of the BH being swallowed */
+            struct bpart cell_bp_image = *cell_bp;
+            if (s->periodic) {
+              for (int d = 0; d < 3; ++d)
+                cell_bp_image.x[d] =
+                    bp->x[d] + nearest(cell_bp->x[d] - bp->x[d], s->dim[d]);
+            }
+
             /* Swallow the BH particle (i.e. update the swallowing BH
              * properties with the properties of cell_bp) */
-            black_holes_swallow_bpart(bp, cell_bp, e->cosmology, e->time,
+            black_holes_swallow_bpart(bp, &cell_bp_image, e->cosmology, e->time,
                                       with_cosmology, props,
                                       e->physical_constants);
 
