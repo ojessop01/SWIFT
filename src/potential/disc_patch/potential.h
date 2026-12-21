@@ -190,7 +190,7 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
 
     /* Acc. 2 pi sigma tanh(x/b) */
     a_x = reduction_factor * norm_over_G * tanhf(abs_dx * b_inv);
-    pot = -reduction_factor * norm_over_G * logf(coshf(abs_dx * b_inv)) * b;
+    pot = reduction_factor * norm_over_G * logf(coshf(abs_dx * b_inv)) * b;
   } else if (abs_dx < x_max) {
 
     /* Acc. 2 pi sigma tanh(x/b) [1/2 + 1/2cos((x-xmax)/(pi x_trans))] */

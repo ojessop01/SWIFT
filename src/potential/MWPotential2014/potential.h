@@ -337,7 +337,8 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
   const float f1 = sqrtf(potential->Zdisk * potential->Zdisk + dz * dz);
   const float f2 = potential->Rdisk + f1;
   const float f3 = powf(R2 + f2 * f2, -1.5f);
-  const float mn_term = potential->Rdisk + sqrtf(potential->Zdisk + dz * dz);
+  const float mn_term =
+      potential->Rdisk + sqrtf(potential->Zdisk * potential->Zdisk + dz * dz);
   const float pot_mn = -potential->Mdisk / sqrtf(R2 + mn_term * mn_term);
 
   g->a_grav[0] -= potential->f[1] * potential->Mdisk * f3 * dx;
