@@ -1770,11 +1770,16 @@ void io_get_snapshot_filename(char filename[FILENAME_BUFFER_SIZE],
   if (strlen(subdir) > 0) {
     len_file = snprintf(filename, FILENAME_BUFFER_SIZE, "%s/%s_%0*d.hdf5",
                         subdir, basename, number_digits, snap_number);
-    len_xmf = snprintf(xmf_filename, FILENAME_BUFFER_SIZE, "%s/%s.xmf",
-                       default_subdir, default_basename);
   } else {
     len_file = snprintf(filename, FILENAME_BUFFER_SIZE, "%s_%0*d.hdf5",
                         basename, number_digits, snap_number);
+  }
+
+  /* The XMF file is shared by all the output selections */
+  if (strlen(default_subdir) > 0) {
+    len_xmf = snprintf(xmf_filename, FILENAME_BUFFER_SIZE, "%s/%s.xmf",
+                       default_subdir, default_basename);
+  } else {
     len_xmf = snprintf(xmf_filename, FILENAME_BUFFER_SIZE, "%s.xmf",
                        default_basename);
   }
