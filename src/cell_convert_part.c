@@ -385,7 +385,7 @@ struct sink *cell_add_sink(struct engine *e, struct cell *const c) {
   /* Are there any extra particles left? */
   if (top->sinks.count == top->sinks.count_total) {
 
-    error("We ran out of free sink particles!");
+    message("We ran out of free sink particles!");
 
     /* Release the local lock before exiting. */
     if (lock_unlock(&top->sinks.sink_formation_lock) != 0)
