@@ -104,9 +104,9 @@ INLINE static float sink_get_physical_div_v_from_part(
   div_v += hydro_dimension * cosmo->H;
 #elif GASOLINE_SPH
   /* Copy the velocity divergence */
-  div_v = (1. / 3.) * (p->viscosity.velocity_gradient[0][0] +
-                       p->viscosity.velocity_gradient[1][1] +
-                       p->viscosity.velocity_gradient[2][2]);
+  div_v = p->viscosity.velocity_gradient[0][0] +
+          p->viscosity.velocity_gradient[1][1] +
+          p->viscosity.velocity_gradient[2][2];
 #elif HOPKINS_PU_SPH
   div_v = p->density.div_v;
 #elif defined(GIZMO_MFV_SPH) || defined(GIZMO_MFM_SPH)
