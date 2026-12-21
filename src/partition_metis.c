@@ -554,8 +554,8 @@ void partition_accumulate_sizes(struct space *s, int verbose, double *counts) {
   }
 
   /* Other particle types are assumed to correlate with processing time. */
+  mapper_data.counts = counts;
   if (s->nr_parts > 0) {
-    mapper_data.counts = counts;
     hsize = (double)sizeof(struct part);
     mapper_data.size = hsize;
     threadpool_map(&s->e->threadpool, partition_accumulate_sizes_mapper_part,
