@@ -473,7 +473,9 @@ INLINE static int sink_is_forming(
   const float div_v = sink_get_physical_div_v_from_part(p, cosmo);
 
   const float h = p->h;
-  const float sink_cut_off_radius = sink_props->cut_off_radius;
+  const float sink_cut_off_radius = sink_props->use_fixed_r_cut
+                                        ? sink_props->cut_off_radius
+                                        : p->h * kernel_gamma;
   const float M_tot = sink_data->M_tot;
   const float max_potential = sink_data->max_potential;
 
@@ -535,8 +537,10 @@ INLINE static int sink_is_forming(
     return 0;
   }
 
-  /* Smoothing length criterion */
-  if ((sink_props->sink_formation_smoothing_length_criterion) &&
+  /* Smoothing length criterion (always satisfied if the cut-off radius follows
+   * the smoothing length) */
+  if (sink_props->use_fixed_r_cut &&
+      (sink_props->sink_formation_smoothing_length_criterion) &&
       (kernel_gamma * h >= sink_cut_off_radius)) {
 #ifdef SWIFT_DEBUG_CHECKS_VERBOSE
     message("[%lld] Size criterion failed!", p->id);
@@ -1243,7 +1247,9 @@ INLINE static void sink_prepare_part_sink_formation_gas_criteria(
   }
 
   /* Physical accretion radius of part p */
-  const float r_acc_p = sink_props->cut_off_radius * cosmo->a;
+  const float r_cut_p = sink_props->use_fixed_r_cut ? sink_props->cut_off_radius
+                                                    : pi->h * kernel_gamma;
+  const float r_acc_p = r_cut_p * cosmo->a;
 
   /* Comoving distance of particl p */
   const float pix[3] = {(float)(pi->x[0]), (float)(pi->x[1]),
@@ -1369,7 +1375,9 @@ INLINE static void sink_prepare_part_sink_formation_sink_criteria(
   }
 
   /* Physical accretion radius of part p */
-  const float r_acc_p = sink_props->cut_off_radius * cosmo->a;
+  const float r_cut_p = sink_props->use_fixed_r_cut ? sink_props->cut_off_radius
+                                                    : pi->h * kernel_gamma;
+  const float r_acc_p = r_cut_p * cosmo->a;
 
   /* Physical accretion radius of sink si */
   const float rmax = sj->h * kernel_gamma;
