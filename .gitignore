@@ -209,6 +209,7 @@ tests/testEOS*.png
 tests/testUtilities
 tests/testCosmologyAccuracy
 tests/testOutputList
+tests/testDebugInteractions
 tests/testCbrt
 tests/testFormat.sh
 tests/testCooling
