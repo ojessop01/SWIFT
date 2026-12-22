@@ -59,6 +59,7 @@ void bucket_sort_mesh_key_value_pot(const struct mesh_key_value_pot *array_in,
 
 void bucket_sort_mesh_key_value_pot_index(
     const struct mesh_key_value_pot *array_in, const size_t count, const int N,
-    struct threadpool *tp, struct mesh_key_value_pot *array_out);
+    struct threadpool *tp, struct mesh_key_value_pot *array_out,
+    size_t *bucket_offsets);
 
 #endif /* SWIFT_MESH_GRAVITY_SORT_H */

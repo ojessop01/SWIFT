@@ -37,6 +37,12 @@ struct mapper_extra_data {
 
   /* Buckets */
   size_t *bucket_counts;
+
+  /* Next free position in each bucket (when copying the elements) */
+  size_t *bucket_offsets;
+
+  /* Sorted array (when copying the elements) */
+  void *array_out;
 };
 
 /**
@@ -171,6 +177,115 @@ void bucket_sort_mesh_key_value_pot_index_count_mapper(void *map_data,
 }
 
 /**
+ * @brief Copy the mesh cells to their bucket based on their x-coord.
+ *
+ * We first count how many elements of this chunk go in each bucket. We then
+ * reserve the space for all of them at once before copying them.
+ */
+void bucket_sort_mesh_key_value_rho_copy_mapper(void *map_data, int nr_parts,
+                                                void *extra_data) {
+
+  /* Unpack the data */
+  const struct mesh_key_value_rho *array_in =
+      (const struct mesh_key_value_rho *)map_data;
+  struct mapper_extra_data *data = (struct mapper_extra_data *)extra_data;
+  struct mesh_key_value_rho *array_out =
+      (struct mesh_key_value_rho *)data->array_out;
+  const int N = data->N;
+
+  /* Count how many items will land in each bucket. */
+  size_t *offsets = (size_t *)calloc(N, sizeof(size_t));
+  if (offsets == NULL) error("Error allocating memory for the bucket offsets");
+  for (int i = 0; i < nr_parts; ++i)
+    offsets[get_xcoord_from_padded_row_major_id(array_in[i].key, N)]++;
+
+  /* Reserve the space in the buckets */
+  for (int i = 0; i < N; ++i)
+    offsets[i] = atomic_add(&data->bucket_offsets[i], offsets[i]);
+
+  /* Copy the elements to their correct position */
+  for (int i = 0; i < nr_parts; ++i)
+    array_out[offsets[get_xcoord_from_padded_row_major_id(array_in[i].key,
+                                                          N)]++] = array_in[i];
+
+  /* Clean up */
+  free(offsets);
+}
+
+/**
+ * @brief Copy the mesh cells to their bucket based on their x-coord.
+ *
+ * We first count how many elements of this chunk go in each bucket. We then
+ * reserve the space for all of them at once before copying them.
+ */
+void bucket_sort_mesh_key_value_pot_copy_mapper(void *map_data, int nr_parts,
+                                                void *extra_data) {
+
+  /* Unpack the data */
+  const struct mesh_key_value_pot *array_in =
+      (const struct mesh_key_value_pot *)map_data;
+  struct mapper_extra_data *data = (struct mapper_extra_data *)extra_data;
+  struct mesh_key_value_pot *array_out =
+      (struct mesh_key_value_pot *)data->array_out;
+  const int N = data->N;
+
+  /* Count how many items will land in each bucket. */
+  size_t *offsets = (size_t *)calloc(N, sizeof(size_t));
+  if (offsets == NULL) error("Error allocating memory for the bucket offsets");
+  for (int i = 0; i < nr_parts; ++i)
+    offsets[get_xcoord_from_padded_row_major_id(array_in[i].key, N)]++;
+
+  /* Reserve the space in the buckets */
+  for (int i = 0; i < N; ++i)
+    offsets[i] = atomic_add(&data->bucket_offsets[i], offsets[i]);
+
+  /* Copy the elements to their correct position */
+  for (int i = 0; i < nr_parts; ++i)
+    array_out[offsets[get_xcoord_from_padded_row_major_id(array_in[i].key,
+                                                          N)]++] = array_in[i];
+
+  /* Clean up */
+  free(offsets);
+}
+
+/**
+ * @brief Copy the mesh cells to their bucket based on their cell index.
+ *
+ * We first count how many elements of this chunk go in each bucket. We then
+ * reserve the space for all of them at once before copying them.
+ */
+void bucket_sort_mesh_key_value_pot_index_copy_mapper(void *map_data,
+                                                      int nr_parts,
+                                                      void *extra_data) {
+
+  /* Unpack the data */
+  const struct mesh_key_value_pot *array_in =
+      (const struct mesh_key_value_pot *)map_data;
+  struct mapper_extra_data *data = (struct mapper_extra_data *)extra_data;
+  struct mesh_key_value_pot *array_out =
+      (struct mesh_key_value_pot *)data->array_out;
+  const int N = data->N;
+
+  /* Count how many items will land in each bucket. */
+  size_t *offsets = (size_t *)calloc(N, sizeof(size_t));
+  if (offsets == NULL) error("Error allocating memory for the bucket offsets");
+  for (int i = 0; i < nr_parts; ++i)
+    offsets[cell_index_extract_patch_index(array_in[i].cell_index)]++;
+
+  /* Reserve the space in the buckets */
+  for (int i = 0; i < N; ++i)
+    offsets[i] = atomic_add(&data->bucket_offsets[i], offsets[i]);
+
+  /* Copy the elements to their correct position */
+  for (int i = 0; i < nr_parts; ++i)
+    array_out[offsets[cell_index_extract_patch_index(
+        array_in[i].cell_index)]++] = array_in[i];
+
+  /* Clean up */
+  free(offsets);
+}
+
+/**
  * @brief Bucket sort of the array of mesh cells based on their x-coord.
  *
  * Note the two mesh_key_value_rho arrays must be aligned on
@@ -215,36 +330,19 @@ void bucket_sort_mesh_key_value_rho(const struct mesh_key_value_rho *array_in,
     bucket_offsets[i] = bucket_offsets[i - 1] + bucket_counts[i - 1];
   }
 
-  /* Remind the compiler that the array is nicely aligned */
-  swift_declare_aligned_ptr(struct mesh_key_value_rho, array_out_aligned,
-                            array_out, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(const struct mesh_key_value_rho, array_in_aligned,
-                            array_in, SWIFT_CACHE_ALIGNMENT);
-
   /* Now, we can do the actual sorting */
-  for (size_t i = 0; i < count; ++i) {
-
-    const size_t key = array_in_aligned[i].key;
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-
-    /* Where does this element land? */
-    const size_t index = bucket_offsets[mesh_x];
-
-    /* Copy the element to its correct position */
-    memcpy(&array_out_aligned[index], &array_in_aligned[i],
-           sizeof(struct mesh_key_value_rho));
-
-    /* Move the start of this bucket by one */
-    bucket_offsets[mesh_x]++;
-  }
+  extra_data.bucket_offsets = bucket_offsets;
+  extra_data.array_out = array_out;
+  threadpool_map(tp, bucket_sort_mesh_key_value_rho_copy_mapper,
+                 (void *)array_in, count, sizeof(struct mesh_key_value_rho),
+                 threadpool_auto_chunk_size, &extra_data);
 
 #ifdef SWIFT_DEBUG_CHECKS
   /* Verify that things have indeed been sorted */
-  int last_mesh_x =
-      get_xcoord_from_padded_row_major_id(array_out_aligned[0].key, N);
+  int last_mesh_x = get_xcoord_from_padded_row_major_id(array_out[0].key, N);
   ;
   for (size_t i = 1; i < count; ++i) {
-    const size_t key = array_out_aligned[i].key;
+    const size_t key = array_out[i].key;
     const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
     if (mesh_x < last_mesh_x) error("Unsorted array!");
     last_mesh_x = mesh_x;
@@ -305,36 +403,19 @@ void bucket_sort_mesh_key_value_pot(const struct mesh_key_value_pot *array_in,
     bucket_offsets[i] = bucket_offsets[i - 1] + bucket_counts[i - 1];
   }
 
-  /* Remind the compiler that the array is nicely aligned */
-  swift_declare_aligned_ptr(struct mesh_key_value_pot, array_out_aligned,
-                            array_out, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(const struct mesh_key_value_pot, array_in_aligned,
-                            array_in, SWIFT_CACHE_ALIGNMENT);
-
   /* Now, we can do the actual sorting */
-  for (size_t i = 0; i < count; ++i) {
-
-    const size_t key = array_in_aligned[i].key;
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-
-    /* Where does this element land? */
-    const size_t index = bucket_offsets[mesh_x];
-
-    /* Copy the element to its correct position */
-    memcpy(&array_out_aligned[index], &array_in_aligned[i],
-           sizeof(struct mesh_key_value_pot));
-
-    /* Move the start of this bucket by one */
-    bucket_offsets[mesh_x]++;
-  }
+  extra_data.bucket_offsets = bucket_offsets;
+  extra_data.array_out = array_out;
+  threadpool_map(tp, bucket_sort_mesh_key_value_pot_copy_mapper,
+                 (void *)array_in, count, sizeof(struct mesh_key_value_pot),
+                 threadpool_auto_chunk_size, &extra_data);
 
 #ifdef SWIFT_DEBUG_CHECKS
   /* Verify that things have indeed been sorted */
-  int last_mesh_x =
-      get_xcoord_from_padded_row_major_id(array_out_aligned[0].key, N);
+  int last_mesh_x = get_xcoord_from_padded_row_major_id(array_out[0].key, N);
 
   for (size_t i = 1; i < count; ++i) {
-    const size_t key = array_out_aligned[i].key;
+    const size_t key = array_out[i].key;
     const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
     if (mesh_x < last_mesh_x) error("Unsorted array!");
     last_mesh_x = mesh_x;
@@ -361,14 +442,16 @@ void bucket_sort_mesh_key_value_pot(const struct mesh_key_value_pot *array_in,
  * @param N The number of buckets (i.e. the nr. of local top-level cells).
  * @param tp The #threadpool object.
  * @param array_out The sorted array of mesh-key value pairs (to be filled).
+ * @param bucket_offsets The offsets in the sorted array where we change cell
+ * index (to be filled).
  */
 void bucket_sort_mesh_key_value_pot_index(
     const struct mesh_key_value_pot *array_in, const size_t count, const int N,
-    struct threadpool *tp, struct mesh_key_value_pot *array_out) {
+    struct threadpool *tp, struct mesh_key_value_pot *array_out,
+    size_t *bucket_offsets) {
 
-  /* Create an array of bucket counts and one of offsets */
+  /* Create an array of bucket counts */
   size_t *bucket_counts = (size_t *)malloc(N * sizeof(size_t));
-  size_t *bucket_offsets = (size_t *)malloc(N * sizeof(size_t));
   memset(bucket_counts, 0, N * sizeof(size_t));
 
   struct mapper_extra_data extra_data;
@@ -392,30 +475,18 @@ void bucket_sort_mesh_key_value_pot_index(
     bucket_offsets[i] = bucket_offsets[i - 1] + bucket_counts[i - 1];
   }
 
-  /* Remind the compiler that the array is nicely aligned */
-  swift_declare_aligned_ptr(const struct mesh_key_value_pot, array_in_aligned,
-                            array_in, SWIFT_CACHE_ALIGNMENT);
-  swift_declare_aligned_ptr(struct mesh_key_value_pot, array_out_aligned,
-                            array_out, SWIFT_CACHE_ALIGNMENT);
-
   /* Now, we can do the actual sorting */
-  for (size_t i = 0; i < count; ++i) {
+  extra_data.bucket_offsets = bucket_offsets;
+  extra_data.array_out = array_out;
+  threadpool_map(tp, bucket_sort_mesh_key_value_pot_index_copy_mapper,
+                 (void *)array_in, count, sizeof(struct mesh_key_value_pot),
+                 threadpool_auto_chunk_size, &extra_data);
 
-    const size_t key = array_in_aligned[i].cell_index;
-    const int cell_id = cell_index_extract_patch_index(key);
-
-    /* Where does this element land? */
-    const size_t index = bucket_offsets[cell_id];
-
-    /* Copy the element to its correct position */
-    memcpy(&array_out_aligned[index], &array_in_aligned[i],
-           sizeof(struct mesh_key_value_pot));
-
-    /* Move the start of this bucket by one */
-    bucket_offsets[cell_id]++;
+  /* Restore the bucket offsets to their former glory */
+  for (int i = 0; i < N; ++i) {
+    bucket_offsets[i] -= bucket_counts[i];
   }
 
   /* Clean up! */
-  free(bucket_offsets);
   free(bucket_counts);
 }

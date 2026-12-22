@@ -53,35 +53,14 @@
 #ifdef HAVE_FFTW
 
 /**
- * @brief Interpolate values from a the mesh using CIC.
+ * @brief Mapper function to zero an array of doubles.
  *
- * @param mesh The mesh to read from.
- * @param i The index of the cell along x
- * @param j The index of the cell along y
- * @param k The index of the cell along z
- * @param tx First CIC coefficient along x
- * @param ty First CIC coefficient along y
- * @param tz First CIC coefficient along z
- * @param dx Second CIC coefficient along x
- * @param dy Second CIC coefficient along y
- * @param dz Second CIC coefficient along z
+ * @param map_data The part of the array to zero.
+ * @param num The number of elements to zero.
+ * @param extra Unused.
  */
-__attribute__((always_inline, const)) INLINE static double CIC_get(
-    double mesh[6][6][6], const int i, const int j, const int k,
-    const double tx, const double ty, const double tz, const double dx,
-    const double dy, const double dz) {
-
-  double temp;
-  temp = mesh[i + 0][j + 0][k + 0] * tx * ty * tz;
-  temp += mesh[i + 0][j + 0][k + 1] * tx * ty * dz;
-  temp += mesh[i + 0][j + 1][k + 0] * tx * dy * tz;
-  temp += mesh[i + 0][j + 1][k + 1] * tx * dy * dz;
-  temp += mesh[i + 1][j + 0][k + 0] * dx * ty * tz;
-  temp += mesh[i + 1][j + 0][k + 1] * dx * ty * dz;
-  temp += mesh[i + 1][j + 1][k + 0] * dx * dy * tz;
-  temp += mesh[i + 1][j + 1][k + 1] * dx * dy * dz;
-
-  return temp;
+static void mesh_zero_mapper(void *map_data, int num, void *extra) {
+  bzero(map_data, num * sizeof(double));
 }
 
 /**
@@ -344,47 +323,20 @@ void mesh_to_gpart_CIC(struct gpart *gp, const double *pot, const int N,
 #endif
 #endif
 
-  /* First, copy the necessary part of the mesh for stencil operations */
-  /* This includes box-wrapping in all 3 dimensions. */
-  double phi[6][6][6];
-  for (int iii = -2; iii <= 3; ++iii) {
-    for (int jjj = -2; jjj <= 3; ++jjj) {
-      for (int kkk = -2; kkk <= 3; ++kkk) {
-        phi[iii + 2][jjj + 2][kkk + 2] =
-            pot[row_major_id_periodic(i + iii, j + jjj, k + kkk, N)];
-      }
-    }
+  /* Position in the array of the cells we need along each axis.
+   * This includes box-wrapping in all 3 dimensions. */
+  size_t offset[3][6];
+  for (int n = 0; n < 6; ++n) {
+    offset[0][n] = row_major_id_periodic(i + n - 2, 0, 0, N);
+    offset[1][n] = row_major_id_periodic(0, j + n - 2, 0, N);
+    offset[2][n] = row_major_id_periodic(0, 0, k + n - 2, N);
   }
 
-  /* Some local accumulators */
-  double p = 0.;
-  double a[3] = {0.};
-
-  /* Indices of (i,j,k) in the local copy of the mesh */
-  const int ii = 2, jj = 2, kk = 2;
-
-  /* Simple CIC for the potential itself */
-  p += CIC_get(phi, ii, jj, kk, tx, ty, tz, dx, dy, dz);
-
-  /* ---- */
-
-  /* 5-point stencil along each axis for the accelerations */
-  a[0] += (1. / 12.) * CIC_get(phi, ii + 2, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] -= (2. / 3.) * CIC_get(phi, ii + 1, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] += (2. / 3.) * CIC_get(phi, ii - 1, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] -= (1. / 12.) * CIC_get(phi, ii - 2, jj, kk, tx, ty, tz, dx, dy, dz);
-
-  a[1] += (1. / 12.) * CIC_get(phi, ii, jj + 2, kk, tx, ty, tz, dx, dy, dz);
-  a[1] -= (2. / 3.) * CIC_get(phi, ii, jj + 1, kk, tx, ty, tz, dx, dy, dz);
-  a[1] += (2. / 3.) * CIC_get(phi, ii, jj - 1, kk, tx, ty, tz, dx, dy, dz);
-  a[1] -= (1. / 12.) * CIC_get(phi, ii, jj - 2, kk, tx, ty, tz, dx, dy, dz);
-
-  a[2] += (1. / 12.) * CIC_get(phi, ii, jj, kk + 2, tx, ty, tz, dx, dy, dz);
-  a[2] -= (2. / 3.) * CIC_get(phi, ii, jj, kk + 1, tx, ty, tz, dx, dy, dz);
-  a[2] += (2. / 3.) * CIC_get(phi, ii, jj, kk - 1, tx, ty, tz, dx, dy, dz);
-  a[2] -= (1. / 12.) * CIC_get(phi, ii, jj, kk - 2, tx, ty, tz, dx, dy, dz);
-
-  /* ---- */
+  /* Interpolate the potential and accelerations */
+  const double t[3] = {tx, ty, tz};
+  const double d[3] = {dx, dy, dz};
+  double p, a[3];
+  mesh_interpolate_CIC(pot, offset, t, d, &p, a);
 
   /* Store things back */
   gp->a_grav_mesh[0] = fac * a[0];
@@ -504,7 +456,7 @@ struct Green_function_data {
   fftw_complex *frho;
   double green_fac;
   double a_smooth2;
-  double k_fac;
+  const double *CIC_cor;
   int slice_offset;
   int slice_width;
 };
@@ -529,7 +481,7 @@ void mesh_apply_Green_function_mapper(void *map_data, const int num,
   /* Unpack the Green function properties */
   const double green_fac = data->green_fac;
   const double a_smooth2 = data->a_smooth2;
-  const double k_fac = data->k_fac;
+  const double *CIC_cor = data->CIC_cor;
 
   /* Find what slice of the full mesh is stored on this MPI rank */
   const int slice_offset = data->slice_offset;
@@ -541,30 +493,22 @@ void mesh_apply_Green_function_mapper(void *map_data, const int num,
   /* Loop over the x range corresponding to this thread */
   for (int i = i_start; i < i_end; ++i) {
 
-    /* kx component of vector in Fourier space and 1/sinc(kx) */
-    const int kx = (i > N_half ? i - N : i);
-    const double kx_d = (double)kx;
-    const double fx = k_fac * kx_d;
-    const double sinc_kx_inv = (kx != 0) ? fx / sin(fx) : 1.;
+    /* kx component of vector in Fourier space */
+    const int kx = (i > N_half ? N - i : i);
 
     for (int j = 0; j < N; ++j) {
 
-      /* ky component of vector in Fourier space and 1/sinc(ky) */
-      const int ky = (j > N_half ? j - N : j);
-      const double ky_d = (double)ky;
-      const double fy = k_fac * ky_d;
-      const double sinc_ky_inv = (ky != 0) ? fy / sin(fy) : 1.;
+      /* ky component of vector in Fourier space */
+      const int ky = (j > N_half ? N - j : j);
 
-      for (int k = 0; k < N_half + 1; ++k) {
+      /* Start of this row in the mesh */
+      fftw_complex *restrict row =
+          &frho[((size_t)(i - slice_offset) * N + j) * (N_half + 1)];
 
-        /* kz component of vector in Fourier space and 1/sinc(kz) */
-        const int kz = (k > N_half ? k - N : k);
-        const double kz_d = (double)kz;
-        const double fz = k_fac * kz_d;
-        const double sinc_kz_inv = (kz != 0) ? fz / (sin(fz) + FLT_MIN) : 1.;
+      for (int kz = 0; kz < N_half + 1; ++kz) {
 
         /* Norm of vector in Fourier space */
-        const double k2 = (kx_d * kx_d + ky_d * ky_d + kz_d * kz_d);
+        const double k2 = (double)kx * kx + (double)ky * ky + (double)kz * kz;
 
         /* Avoid FPEs... */
         if (k2 == 0.) continue;
@@ -572,21 +516,15 @@ void mesh_apply_Green_function_mapper(void *map_data, const int num,
         /* Green function */
         double W = 1.;
         fourier_kernel_long_grav_eval(k2 * a_smooth2, &W);
-        const double green_cor = green_fac * W / (k2 + FLT_MIN);
+        const double green_cor = green_fac * W / k2;
 
-        /* Deconvolution of CIC */
-        const double CIC_cor = sinc_kx_inv * sinc_ky_inv * sinc_kz_inv;
-        const double CIC_cor2 = CIC_cor * CIC_cor;
-        const double CIC_cor4 = CIC_cor2 * CIC_cor2;
-
-        /* Combined correction */
-        const double total_cor = green_cor * CIC_cor4;
+        /* Combined correction, including the deconvolution of the CIC */
+        const double total_cor =
+            green_cor * CIC_cor[kx] * CIC_cor[ky] * CIC_cor[kz];
 
         /* Apply to the mesh */
-        const int index =
-            N * (N_half + 1) * (i - slice_offset) + (N_half + 1) * j + k;
-        frho[index][0] *= total_cor;
-        frho[index][1] *= total_cor;
+        row[kz][0] *= total_cor;
+        row[kz][1] *= total_cor;
       }
     }
   }
@@ -613,13 +551,23 @@ void mesh_apply_Green_function(struct threadpool *tp, fftw_complex *frho,
                                const int N, const double r_s,
                                const double box_size) {
 
+  /* Pre-compute the deconvolution of the CIC along one axis: 1 / sinc(k)^4.
+   * Note that this only depends on |k|. */
+  double *CIC_cor = (double *)malloc((N / 2 + 1) * sizeof(double));
+  if (CIC_cor == NULL) error("Error allocating memory for the CIC correction");
+  CIC_cor[0] = 1.;
+  for (int k = 1; k < N / 2 + 1; ++k) {
+    const double f = M_PI * k / N;
+    CIC_cor[k] = pow(f / sin(f), 4.);
+  }
+
   /* Some common factors */
   struct Green_function_data data;
   data.frho = frho;
   data.N = N;
   data.green_fac = -1. / (M_PI * box_size);
   data.a_smooth2 = 4. * M_PI * M_PI * r_s * r_s / (box_size * box_size);
-  data.k_fac = M_PI / (double)N;
+  data.CIC_cor = CIC_cor;
   data.slice_offset = slice_offset;
   data.slice_width = slice_width;
 
@@ -629,6 +577,7 @@ void mesh_apply_Green_function(struct threadpool *tp, fftw_complex *frho,
      a range [i_min, i_max[ x N x (N/2) */
   threadpool_map(tp, mesh_apply_Green_function_mapper, frho, slice_width,
                  sizeof(fftw_complex), threadpool_auto_chunk_size, &data);
+  free(CIC_cor);
 
   /* Correct singularity at (0,0,0) */
   if (slice_offset == 0 && slice_width > 0) {
@@ -715,7 +664,8 @@ void compute_potential_distributed(struct pm_mesh *mesh, const struct space *s,
    * Note: nalloc is the number of *complex* values.
    */
   double *rho_slice = (double *)fftw_malloc(2 * nalloc * sizeof(double));
-  memset(rho_slice, 0, 2 * nalloc * sizeof(double));
+  threadpool_map(tp, mesh_zero_mapper, rho_slice, 2 * nalloc, sizeof(double),
+                 threadpool_auto_chunk_size, /*extra_data=*/NULL);
 
   tic = getticks();
 
@@ -883,7 +833,8 @@ void compute_potential_global(struct pm_mesh *mesh, const struct space *s,
   ticks tic = getticks();
 
   /* Zero everything */
-  bzero(rho, N * N * N * sizeof(double));
+  threadpool_map(tp, mesh_zero_mapper, rho, (size_t)N * N * N, sizeof(double),
+                 threadpool_auto_chunk_size, /*extra_data=*/NULL);
 
   /* Gather some neutrino constants if using delta-f weighting on the mesh */
   struct neutrino_model nu_model;
@@ -1101,7 +1052,7 @@ void pm_mesh_free(struct pm_mesh *mesh) {
 
   if (!mesh->distributed_mesh && mesh->potential_global) {
     memuse_log_allocation("fftw_mesh.potential", mesh->potential_global, 0, 0);
-    free(mesh->potential_global);
+    fftw_free(mesh->potential_global);
     mesh->potential_global = NULL;
   }
 
