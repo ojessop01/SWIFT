@@ -696,7 +696,7 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
  * @param gcount_i The number of particles in the cell i.
  * @param gcount_padded_j The number of particles in the cell j padded to the
  * vector length.
- * @param periodic Is the calculation using periodic BCs ?
+ * @param wrap Do the distances need to be wrapped by the box size?
  * @param dim The size of the simulation volume.
  *
  * @param e The #engine (for debugging checks only).
@@ -711,7 +711,7 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
 static INLINE void runner_dopair_grav_pp_full(
     struct gravity_cache *restrict ci_cache,
     struct gravity_cache *restrict cj_cache, const int gcount_i,
-    const int gcount_j, const int gcount_padded_j, const int periodic,
+    const int gcount_j, const int gcount_padded_j, const int wrap,
     const float dim[3], const struct engine *restrict e,
     struct gpart *restrict gparts_i, const struct gpart *restrict gparts_j,
     const struct gpart_foreign *restrict gparts_foreign_j,
@@ -763,7 +763,7 @@ static INLINE void runner_dopair_grav_pp_full(
       float dz = z_j - z_i;
 
       /* Correct for periodic BCs */
-      if (periodic) {
+      if (wrap) {
         dx = nearestf(dx, dim[0]);
         dy = nearestf(dy, dim[1]);
         dz = nearestf(dz, dim[2]);
@@ -883,6 +883,7 @@ static INLINE void runner_dopair_grav_pp_full(
  * @param gcount_i The number of particles in the cell i.
  * @param gcount_padded_j The number of particles in the cell j padded to the
  * vector length.
+ * @param wrap Do the distances need to be wrapped by the box size?
  * @param dim The size of the simulation volume.
  * @param r_s_inv The inverse of the gravity-mesh smoothing-scale.
  *
@@ -898,8 +899,8 @@ static INLINE void runner_dopair_grav_pp_full(
 static INLINE void runner_dopair_grav_pp_truncated(
     struct gravity_cache *restrict ci_cache,
     struct gravity_cache *restrict cj_cache, const int gcount_i,
-    const int gcount_j, const int gcount_padded_j, const float dim[3],
-    const float r_s_inv, const struct engine *restrict e,
+    const int gcount_j, const int gcount_padded_j, const int wrap,
+    const float dim[3], const float r_s_inv, const struct engine *restrict e,
     struct gpart *restrict gparts_i, const struct gpart *restrict gparts_j,
     const struct gpart_foreign *restrict gparts_foreign_j,
     const int foreign_j) {
@@ -955,9 +956,11 @@ static INLINE void runner_dopair_grav_pp_truncated(
       float dz = z_j - z_i;
 
       /* Correct for periodic BCs */
-      dx = nearestf(dx, dim[0]);
-      dy = nearestf(dy, dim[1]);
-      dz = nearestf(dz, dim[2]);
+      if (wrap) {
+        dx = nearestf(dx, dim[0]);
+        dy = nearestf(dy, dim[1]);
+        dz = nearestf(dz, dim[2]);
+      }
 
       const float r2 = dx * dx + dy * dy + dz * dz;
 
@@ -1074,7 +1077,7 @@ static INLINE void runner_dopair_grav_pp_truncated(
  * vector length.
  * @param CoM_j Position of the #multipole in #cell j.
  * @param multi_j The #multipole in #cell j.
- * @param periodic Is the calculation using periodic BCs ?
+ * @param wrap Do the distances need to be wrapped by the box size?
  * @param dim The size of the simulation volume.
  *
  * @param e The #engine (for debugging checks only).
@@ -1086,7 +1089,7 @@ static INLINE void runner_dopair_grav_pp_truncated(
 static INLINE void runner_dopair_grav_pm_full(
     struct gravity_cache *ci_cache, const int gcount_padded_i,
     const float CoM_j[3], const struct multipole *restrict multi_j,
-    const int periodic, const float dim[3], const struct engine *restrict e,
+    const int wrap, const float dim[3], const struct engine *restrict e,
     struct gpart *restrict gparts_i, const int gcount_i,
     const struct cell *restrict cj) {
 
@@ -1167,7 +1170,7 @@ static INLINE void runner_dopair_grav_pm_full(
     float dz = CoM_local[2] - z_i;
 
     /* Apply periodic BCs? */
-    if (periodic) {
+    if (wrap) {
       dx = nearestf(dx, dim_local[0]);
       dy = nearestf(dy, dim_local[1]);
       dz = nearestf(dz, dim_local[2]);
@@ -1177,7 +1180,7 @@ static INLINE void runner_dopair_grav_pm_full(
 
 #ifdef SWIFT_DEBUG_CHECKS
     if (!gravity_M2P_accept(e->gravity_properties, &gparts_i[pid],
-                            cj->grav.multipole, r2 * 1.01, periodic))
+                            cj->grav.multipole, r2 * 1.01, e->mesh->periodic))
       error("use_mpole[i] set when M2P accept fails");
 #endif
 
@@ -1226,6 +1229,7 @@ static INLINE void runner_dopair_grav_pm_full(
  * vector length.
  * @param CoM_j Position of the #multipole in #cell j.
  * @param multi_j The #multipole in #cell j.
+ * @param wrap Do the distances need to be wrapped by the box size?
  * @param dim The size of the simulation volume.
  * @param r_s_inv The inverse of the gravity-mesh smoothing-scale.
  *
@@ -1238,9 +1242,9 @@ static INLINE void runner_dopair_grav_pm_full(
 static INLINE void runner_dopair_grav_pm_truncated(
     struct gravity_cache *ci_cache, const int gcount_padded_i,
     const float CoM_j[3], const struct multipole *restrict multi_j,
-    const float dim[3], const float r_s_inv, const struct engine *restrict e,
-    struct gpart *restrict gparts_i, const int gcount_i,
-    const struct cell *restrict cj) {
+    const int wrap, const float dim[3], const float r_s_inv,
+    const struct engine *restrict e, struct gpart *restrict gparts_i,
+    const int gcount_i, const struct cell *restrict cj) {
 
 #ifdef SWIFT_DEBUG_CHECKS
   if (!e->s->periodic)
@@ -1324,9 +1328,11 @@ static INLINE void runner_dopair_grav_pm_truncated(
     float dz = CoM_local[2] - z_i;
 
     /* Apply periodic BCs */
-    dx = nearestf(dx, dim_local[0]);
-    dy = nearestf(dy, dim_local[1]);
-    dz = nearestf(dz, dim_local[2]);
+    if (wrap) {
+      dx = nearestf(dx, dim_local[0]);
+      dy = nearestf(dy, dim_local[1]);
+      dz = nearestf(dz, dim_local[2]);
+    }
 
     const float r2 = dx * dx + dy * dy + dz * dz;
 
@@ -1454,6 +1460,15 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
                           (float)(cj->grav.multipole->CoM[1] - shift_j[1]),
                           (float)(cj->grav.multipole->CoM[2] - shift_j[2])};
 
+  /* As we use the closest image of cj, the distances between the particles only
+   * need to be wrapped if some may be larger than half the box size. */
+  int wrap = 0;
+  if (periodic) {
+    for (int k = 0; k < 3; ++k)
+      if (fabsf(CoM_j[k] - CoM_i[k]) + rmax_i + rmax_j >= 0.5f * dim[k])
+        wrap = 1;
+  }
+
   /* Start by constructing particle caches */
 
   /* Computed the padded counts */
@@ -1496,30 +1511,28 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
     if (ci_active) {
 
       /* First the P2P */
-      runner_dopair_grav_pp_full(
-          ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, periodic,
-          dim, e, ci->grav.parts, cj->grav.parts, cj->grav.parts_foreign,
-          cj->nodeID != e->nodeID);
+      runner_dopair_grav_pp_full(ci_cache, cj_cache, gcount_i, gcount_j,
+                                 gcount_padded_j, wrap, dim, e, ci->grav.parts,
+                                 cj->grav.parts, cj->grav.parts_foreign,
+                                 cj->nodeID != e->nodeID);
 
       /* Then the M2P */
       if (allow_multipole_j)
         runner_dopair_grav_pm_full(ci_cache, gcount_padded_i, CoM_j, multi_j,
-                                   periodic, dim, e, ci->grav.parts, gcount_i,
-                                   cj);
+                                   wrap, dim, e, ci->grav.parts, gcount_i, cj);
     }
     if (cj_active && symmetric) {
 
       /* First the P2P */
-      runner_dopair_grav_pp_full(
-          cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, periodic,
-          dim, e, cj->grav.parts, ci->grav.parts, ci->grav.parts_foreign,
-          ci->nodeID != e->nodeID);
+      runner_dopair_grav_pp_full(cj_cache, ci_cache, gcount_j, gcount_i,
+                                 gcount_padded_i, wrap, dim, e, cj->grav.parts,
+                                 ci->grav.parts, ci->grav.parts_foreign,
+                                 ci->nodeID != e->nodeID);
 
       /* Then the M2P */
       if (allow_multipole_i)
         runner_dopair_grav_pm_full(cj_cache, gcount_padded_j, CoM_i, multi_i,
-                                   periodic, dim, e, cj->grav.parts, gcount_j,
-                                   ci);
+                                   wrap, dim, e, cj->grav.parts, gcount_j, ci);
     }
 
   } else { /* Periodic BC */
@@ -1548,28 +1561,28 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
 
         /* First the (truncated) P2P */
         runner_dopair_grav_pp_truncated(
-            ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, dim,
+            ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, wrap, dim,
             r_s_inv, e, ci->grav.parts, cj->grav.parts, cj->grav.parts_foreign,
             cj->nodeID != e->nodeID);
 
         /* Then the M2P */
         if (allow_multipole_j)
           runner_dopair_grav_pm_truncated(ci_cache, gcount_padded_i, CoM_j,
-                                          multi_j, dim, r_s_inv, e,
+                                          multi_j, wrap, dim, r_s_inv, e,
                                           ci->grav.parts, gcount_i, cj);
       }
       if (cj_active && symmetric) {
 
         /* First the (truncated) P2P */
         runner_dopair_grav_pp_truncated(
-            cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, dim,
+            cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, wrap, dim,
             r_s_inv, e, cj->grav.parts, ci->grav.parts, ci->grav.parts_foreign,
             ci->nodeID != e->nodeID);
 
         /* Then the M2P */
         if (allow_multipole_i)
           runner_dopair_grav_pm_truncated(cj_cache, gcount_padded_j, CoM_i,
-                                          multi_i, dim, r_s_inv, e,
+                                          multi_i, wrap, dim, r_s_inv, e,
                                           cj->grav.parts, gcount_j, ci);
       }
 
@@ -1582,28 +1595,28 @@ void runner_dopair_grav_pp(struct runner *r, struct cell *ci, struct cell *cj,
 
         /* First the (Newtonian) P2P */
         runner_dopair_grav_pp_full(
-            ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, periodic,
-            dim, e, ci->grav.parts, cj->grav.parts, cj->grav.parts_foreign,
+            ci_cache, cj_cache, gcount_i, gcount_j, gcount_padded_j, wrap, dim,
+            e, ci->grav.parts, cj->grav.parts, cj->grav.parts_foreign,
             cj->nodeID != e->nodeID);
 
         /* Then the M2P */
         if (allow_multipole_j)
           runner_dopair_grav_pm_full(ci_cache, gcount_padded_i, CoM_j, multi_j,
-                                     periodic, dim, e, ci->grav.parts, gcount_i,
+                                     wrap, dim, e, ci->grav.parts, gcount_i,
                                      cj);
       }
       if (cj_active && symmetric) {
 
         /* First the (Newtonian) P2P */
         runner_dopair_grav_pp_full(
-            cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, periodic,
-            dim, e, cj->grav.parts, ci->grav.parts, ci->grav.parts_foreign,
+            cj_cache, ci_cache, gcount_j, gcount_i, gcount_padded_i, wrap, dim,
+            e, cj->grav.parts, ci->grav.parts, ci->grav.parts_foreign,
             ci->nodeID != e->nodeID);
 
         /* Then the M2P */
         if (allow_multipole_i)
           runner_dopair_grav_pm_full(cj_cache, gcount_padded_j, CoM_i, multi_i,
-                                     periodic, dim, e, cj->grav.parts, gcount_j,
+                                     wrap, dim, e, cj->grav.parts, gcount_j,
                                      ci);
       }
     }
@@ -2191,8 +2204,8 @@ void runner_dopair_recursive_grav_pm(struct runner *r, struct cell *ci,
     } else {
 
       runner_dopair_grav_pm_truncated(ci_cache, gcount_padded_i, CoM_j, multi_j,
-                                      dim, r_s_inv, e, ci->grav.parts, gcount_i,
-                                      cj);
+                                      periodic, dim, r_s_inv, e, ci->grav.parts,
+                                      gcount_i, cj);
     }
 
     /* Write back to the particles */
