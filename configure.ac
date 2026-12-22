@@ -664,6 +664,16 @@ if test "$enable_opt" = "yes" ; then
        fi
    fi
 
+   # GCC uses 256-bit vectors by default on some of the CPUs with AVX-512
+   # (e.g. skylake and znver4). Using the full width is faster for the gravity.
+   if test "$ax_cv_c_compiler_vendor" = "gnu"; then
+      case "$SIMD_FLAGS" in
+         *avx512*)
+            GRAVITY_CFLAGS="$GRAVITY_CFLAGS -mprefer-vector-width=512"
+            ;;
+      esac
+   fi
+
    if test "$enable_vec" = "no"; then
       if test "$ax_cv_c_compiler_vendor" = "intel"; then
       	 CFLAGS="$CFLAGS -no-vec -no-simd"
