@@ -30,6 +30,7 @@
 
 /* Local includes. */
 #include "active.h"
+#include "atomic.h"
 #include "debug.h"
 #include "engine.h"
 #include "error.h"
@@ -218,14 +219,40 @@ void mpi_mesh_accumulate_gparts_to_local_patches(
 #endif
 }
 
-void mesh_patches_to_sorted_array(const struct pm_mesh_patch *local_patches,
-                                  const int nr_patches,
-                                  struct mesh_key_value_rho *array,
-                                  const size_t size) {
+/**
+ * @brief Shared information about the array of mesh cells to be used by all
+ * the threads in the pool.
+ */
+struct patches_to_array_data {
 
-  size_t count = 0;
-  for (int p = 0; p < nr_patches; ++p) {
+  /* The array to fill */
+  struct mesh_key_value_rho *array;
+
+  /* The number of elements in the array so far */
+  size_t count;
+};
+
+/**
+ * @brief Mapper function copying the content of mesh patches to an array.
+ *
+ * @param map_data The #pm_mesh_patch to copy.
+ * @param num The number of patches.
+ * @param extra The #patches_to_array_data.
+ */
+void mesh_patches_to_array_mapper(void *map_data, int num, void *extra) {
+
+  const struct pm_mesh_patch *local_patches =
+      (const struct pm_mesh_patch *)map_data;
+  struct patches_to_array_data *data = (struct patches_to_array_data *)extra;
+  struct mesh_key_value_rho *array = data->array;
+
+  for (int p = 0; p < num; ++p) {
     const struct pm_mesh_patch *patch = &local_patches[p];
+
+    /* Reserve the space for this patch in the array */
+    const size_t size =
+        (size_t)patch->mesh_size[0] * patch->mesh_size[1] * patch->mesh_size[2];
+    size_t count = atomic_add(&data->count, size);
 
     /* Loop over all cells in the patch */
     for (int i = 0; i < patch->mesh_size[0]; i++) {
@@ -253,9 +280,30 @@ void mesh_patches_to_sorted_array(const struct pm_mesh_patch *local_patches,
       }
     }
   }
+}
+
+/**
+ * @brief Copy the content of all the mesh patches to an array of (key, value)
+ * pairs.
+ *
+ * @param local_patches The array of local patches.
+ * @param nr_patches The number of local patches.
+ * @param array (return) The array to fill.
+ * @param size The size of the array.
+ * @param tp The #threadpool object.
+ */
+void mesh_patches_to_sorted_array(struct pm_mesh_patch *local_patches,
+                                  const int nr_patches,
+                                  struct mesh_key_value_rho *array,
+                                  const size_t size, struct threadpool *tp) {
+
+  struct patches_to_array_data data = {array, /*count=*/0};
+  threadpool_map(tp, mesh_patches_to_array_mapper, local_patches, nr_patches,
+                 sizeof(struct pm_mesh_patch), threadpool_auto_chunk_size,
+                 &data);
 
   /* quick check... */
-  if (count != size) error("Error flattening the mesh patches!");
+  if (data.count != size) error("Error flattening the mesh patches!");
 }
 
 /**
@@ -313,7 +361,7 @@ void mpi_mesh_local_patches_to_slices(const int N, const int local_n0,
    * We're going to distribute them between ranks according to their
    * x coordinate, so we later need to put them in order of destination rank. */
   mesh_patches_to_sorted_array(local_patches, nr_patches, mesh_sendbuf_unsorted,
-                               count);
+                               count, tp);
 
   if (verbose)
     message(" - Converting mesh patches to array took %.3f %s.",
@@ -550,17 +598,48 @@ size_t count_required_mesh_cells(const int N, const double fac,
   return count;
 }
 
-size_t init_required_mesh_cells(const int N, const double fac,
-                                const struct space *s,
-                                struct mesh_key_value_pot *send_cells) {
+/**
+ * @brief Shared information about the mesh cells to request to be used by all
+ * the threads in the pool.
+ */
+struct required_mesh_cells_data {
 
+  int N;
+  double fac;
+  const struct space *s;
+
+  /* The array of mesh cells and the number of elements in it so far */
+  struct mesh_key_value_pot *mesh_cells;
+  size_t count;
+
+  /* The mesh patches to fill and the position of their first element in the
+   * array of mesh cells */
+  struct pm_mesh_patch *local_patches;
+  const size_t *patch_offsets;
+};
+
+/**
+ * @brief Mapper function listing the mesh cells needed by top-level cells.
+ *
+ * @param map_data The indices of the local top-level cells.
+ * @param num The number of cells.
+ * @param extra The #required_mesh_cells_data.
+ */
+void init_required_mesh_cells_mapper(void *map_data, int num, void *extra) {
+
+  struct required_mesh_cells_data *data =
+      (struct required_mesh_cells_data *)extra;
+  const int N = data->N;
+  const double fac = data->fac;
+  const struct space *s = data->s;
+  struct mesh_key_value_pot *send_cells = data->mesh_cells;
+
+  /* Range of local top-level cells handled by this call */
   const int *local_cells = s->local_cells_top;
-  const int nr_local_cells = s->nr_local_cells;
-
-  size_t count = 0;
+  const int icell_start = (int *)map_data - local_cells;
 
   /* Loop over our local top level cells */
-  for (int icell = 0; icell < nr_local_cells; icell++) {
+  for (int icell = icell_start; icell < icell_start + num; icell++) {
 
     struct cell *cell = &(s->cells_top[local_cells[icell]]);
 
@@ -587,11 +666,11 @@ size_t init_required_mesh_cells(const int N, const double fac,
       ixmax[idim] = (int)floor(xmax * fac);
     }
 
-#ifdef SWIFT_DEBUG_CHECKS
     const int delta_i = (ixmax[0] - ixmin[0]) + 1;
     const int delta_j = (ixmax[1] - ixmin[1]) + 1;
     const int delta_k = (ixmax[2] - ixmin[2]) + 1;
 
+#ifdef SWIFT_DEBUG_CHECKS
     if (delta_i > (1 << 12))
       error("Not enough bits to store local x-axis index");
     if (delta_j > (1 << 12))
@@ -599,6 +678,10 @@ size_t init_required_mesh_cells(const int N, const double fac,
     if (delta_k > (1 << 12))
       error("Not enough bits to store local z-axis index");
 #endif
+
+    /* Reserve the space for the mesh cells in the array */
+    size_t count =
+        atomic_add(&data->count, (size_t)delta_i * delta_j * delta_k);
 
     /* Add the required cells to the map */
     for (int i = ixmin[0]; i <= ixmax[0]; i++) {
@@ -634,23 +717,32 @@ size_t init_required_mesh_cells(const int N, const double fac,
       }
     }
   }
-
-  return count;
 }
 
-void fill_local_patches_from_mesh_cells(
-    const int N, const double fac, const struct space *s,
-    const struct mesh_key_value_pot *mesh_cells,
-    struct pm_mesh_patch *local_patches, const size_t nr_send_tot) {
+/**
+ * @brief Mapper function filling the mesh patches of top-level cells.
+ *
+ * @param map_data The indices of the local top-level cells.
+ * @param num The number of cells.
+ * @param extra The #required_mesh_cells_data.
+ */
+void fill_local_patches_mapper(void *map_data, int num, void *extra) {
 
-  const int *local_cells = s->local_cells_top;
-  const int nr_local_cells = s->nr_local_cells;
+  const struct required_mesh_cells_data *data =
+      (const struct required_mesh_cells_data *)extra;
+  const int N = data->N;
+  const double fac = data->fac;
+  const struct space *s = data->s;
+  const struct mesh_key_value_pot *mesh_cells = data->mesh_cells;
+  struct pm_mesh_patch *local_patches = data->local_patches;
   const double dim[3] = {s->dim[0], s->dim[1], s->dim[2]};
 
-  size_t offset = 0;
+  /* Range of local top-level cells handled by this call */
+  const int *local_cells = s->local_cells_top;
+  const int icell_start = (int *)map_data - local_cells;
 
   /* Loop over our local top level cells */
-  for (int icell = 0; icell < nr_local_cells; icell++) {
+  for (int icell = icell_start; icell < icell_start + num; icell++) {
 
     const struct cell *cell = &(s->cells_top[local_cells[icell]]);
     struct pm_mesh_patch *patch = &local_patches[icell];
@@ -684,7 +776,7 @@ void fill_local_patches_from_mesh_cells(
 
 #ifdef SWIFT_DEBUG_CHECKS
     int count = 0;
-    for (size_t imesh = 0; imesh < nr_send_tot; ++imesh) {
+    for (size_t imesh = 0; imesh < data->count; ++imesh) {
 
       const size_t cell_index = mesh_cells[imesh].cell_index;
       const int temp = cell_index_extract_patch_index(cell_index);
@@ -699,6 +791,7 @@ void fill_local_patches_from_mesh_cells(
 
     /* Now, we can start filling the mesh patch cells from the array of
      * key-index-value tuples */
+    const size_t offset = data->patch_offsets[icell];
     for (size_t imesh = offset; imesh < offset + num_cells; ++imesh) {
 
       const size_t cell_index = mesh_cells[imesh].cell_index;
@@ -725,9 +818,56 @@ void fill_local_patches_from_mesh_cells(
       /* Store the potential */
       patch->mesh[local_index] = pot;
     }
+  }
+}
 
-    /* Move to the next cell */
-    offset += num_cells;
+/**
+ * @brief Shared information about the local slice of the mesh to be used by all
+ * the threads in the pool.
+ */
+struct read_potential_data {
+
+  int N;
+  int local_0_start;
+  int local_n0;
+  const double *potential_slice;
+};
+
+/**
+ * @brief Mapper function reading the potential in the local slice of the mesh.
+ *
+ * @param map_data The array of mesh cells to update.
+ * @param num The number of mesh cells.
+ * @param extra The #read_potential_data.
+ */
+void read_potential_mapper(void *map_data, int num, void *extra) {
+
+  struct mesh_key_value_pot *cells = (struct mesh_key_value_pot *)map_data;
+  const struct read_potential_data *data =
+      (const struct read_potential_data *)extra;
+  const int N = data->N;
+  const int local_0_start = data->local_0_start;
+
+  for (int i = 0; i < num; ++i) {
+
+#ifdef SWIFT_DEBUG_CHECKS
+    const size_t cells_in_slab = ((size_t)N) * (2 * (N / 2 + 1));
+    const size_t first_local_id = local_0_start * cells_in_slab;
+    const size_t num_local_ids = data->local_n0 * cells_in_slab;
+    if (cells[i].key < first_local_id ||
+        cells[i].key >= first_local_id + num_local_ids)
+      error("Requested potential mesh cell ID is out of range");
+#endif
+
+    const size_t local_id =
+        get_index_in_local_slice(cells[i].key, N, local_0_start);
+
+#ifdef SWIFT_DEBUG_CHECKS
+    if (local_id >= num_local_ids)
+      error("Local potential mesh cell ID is out of range");
+#endif
+
+    cells[i].value = data->potential_slice[local_id];
   }
 }
 
@@ -782,10 +922,13 @@ void mpi_mesh_fetch_potential(const int N, const double fac,
   tic = getticks();
 
   /* Initialise the mesh cells we will request */
-  const size_t check_count =
-      init_required_mesh_cells(N, fac, s, send_cells_unsorted);
+  struct required_mesh_cells_data data = {
+      N, fac, s, send_cells_unsorted, /*count=*/0, local_patches, NULL};
+  threadpool_map(tp, init_required_mesh_cells_mapper, s->local_cells_top,
+                 s->nr_local_cells, sizeof(int), threadpool_auto_chunk_size,
+                 &data);
 
-  if (nr_send_tot != check_count)
+  if (nr_send_tot != data.count)
     error("Count and initialisation incompatible!");
 
   if (verbose)
@@ -914,25 +1057,11 @@ void mpi_mesh_fetch_potential(const int N, const double fac,
   tic = getticks();
 
   /* Look up potential in the requested cells */
-  for (size_t i = 0; i < nr_recv_tot; i++) {
-#ifdef SWIFT_DEBUG_CHECKS
-    const size_t cells_in_slab = ((size_t)N) * (2 * (N / 2 + 1));
-    const size_t first_local_id = local_0_start * cells_in_slab;
-    const size_t num_local_ids = local_n0 * cells_in_slab;
-    if (recv_cells[i].key < first_local_id ||
-        recv_cells[i].key >= first_local_id + num_local_ids) {
-      error("Requested potential mesh cell ID is out of range");
-    }
-#endif
-    const size_t local_id =
-        get_index_in_local_slice(recv_cells[i].key, N, local_0_start);
-#ifdef SWIFT_DEBUG_CHECKS
-    const size_t Ns = N;
-    if (local_id >= Ns * (2 * (Ns / 2 + 1)) * local_n0)
-      error("Local potential mesh cell ID is out of range");
-#endif
-    recv_cells[i].value = potential_slice[local_id];
-  }
+  struct read_potential_data read_data = {N, local_0_start, local_n0,
+                                          potential_slice};
+  threadpool_map(tp, read_potential_mapper, recv_cells, nr_recv_tot,
+                 sizeof(struct mesh_key_value_pot), threadpool_auto_chunk_size,
+                 &read_data);
 
   if (verbose)
     message(" - Filling of the potential values took %.3f %s.",
@@ -965,8 +1094,10 @@ void mpi_mesh_fetch_potential(const int N, const double fac,
 
   /* Now sort the mesh cells by top-level cell index (i.e. by the patch they
    * belong to) */
-  bucket_sort_mesh_key_value_pot_index(
-      send_cells, nr_send_tot, s->nr_local_cells, tp, send_cells_sorted);
+  size_t *patch_offsets = (size_t *)malloc(s->nr_local_cells * sizeof(size_t));
+  bucket_sort_mesh_key_value_pot_index(send_cells, nr_send_tot,
+                                       s->nr_local_cells, tp, send_cells_sorted,
+                                       patch_offsets);
 
   swift_free("send_cells", send_cells);
   send_cells = NULL;
@@ -978,14 +1109,18 @@ void mpi_mesh_fetch_potential(const int N, const double fac,
   tic = getticks();
 
   /* Initialise the local patches with the data we just received */
-  fill_local_patches_from_mesh_cells(N, fac, s, send_cells_sorted,
-                                     local_patches, nr_send_tot);
+  data.mesh_cells = send_cells_sorted;
+  data.patch_offsets = patch_offsets;
+  threadpool_map(tp, fill_local_patches_mapper, s->local_cells_top,
+                 s->nr_local_cells, sizeof(int), threadpool_auto_chunk_size,
+                 &data);
 
   if (verbose)
     message(" - Filling the local patches took %.3f %s.",
             clocks_from_ticks(getticks() - tic), clocks_getunit());
 
   swift_free("send_cells_sorted", send_cells_sorted);
+  free(patch_offsets);
 
 #else
   error("FFTW MPI not found - unable to use distributed mesh");
