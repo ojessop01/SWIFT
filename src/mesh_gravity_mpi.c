@@ -1033,45 +1033,24 @@ void mesh_patch_to_gparts_CIC(struct gpart *gp,
 #endif
 #endif
 
-  /* Some local accumulators */
-  double p = 0.;
-  double a[3] = {0.};
-
   /* Get coordinates within the mesh patch */
   const int ii = i - patch->mesh_min[0];
   const int jj = j - patch->mesh_min[1];
   const int kk = k - patch->mesh_min[2];
 
-  /* Simple CIC for the potential itself */
-  p += pm_mesh_patch_CIC_get(patch, ii, jj, kk, tx, ty, tz, dx, dy, dz);
+  /* Position in the patch of the cells we need along each axis. */
+  size_t offset[3][6];
+  for (int n = 0; n < 6; ++n) {
+    offset[0][n] = pm_mesh_patch_index(patch, ii + n - 2, 0, 0);
+    offset[1][n] = pm_mesh_patch_index(patch, 0, jj + n - 2, 0);
+    offset[2][n] = pm_mesh_patch_index(patch, 0, 0, kk + n - 2);
+  }
 
-  /* 5-point stencil along each axis for the accelerations */
-  a[0] += (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii + 2, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] -= (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii + 1, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] += (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii - 1, jj, kk, tx, ty, tz, dx, dy, dz);
-  a[0] -= (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii - 2, jj, kk, tx, ty, tz, dx, dy, dz);
-
-  a[1] += (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj + 2, kk, tx, ty, tz, dx, dy, dz);
-  a[1] -= (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj + 1, kk, tx, ty, tz, dx, dy, dz);
-  a[1] += (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj - 1, kk, tx, ty, tz, dx, dy, dz);
-  a[1] -= (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj - 2, kk, tx, ty, tz, dx, dy, dz);
-
-  a[2] += (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj, kk + 2, tx, ty, tz, dx, dy, dz);
-  a[2] -= (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj, kk + 1, tx, ty, tz, dx, dy, dz);
-  a[2] += (2. / 3.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj, kk - 1, tx, ty, tz, dx, dy, dz);
-  a[2] -= (1. / 12.) *
-          pm_mesh_patch_CIC_get(patch, ii, jj, kk - 2, tx, ty, tz, dx, dy, dz);
+  /* Interpolate the potential and accelerations */
+  const double t[3] = {tx, ty, tz};
+  const double d[3] = {dx, dy, dz};
+  double p, a[3];
+  mesh_interpolate_CIC(patch->mesh, offset, t, d, &p, a);
 
   /* Store things back */
   gp->a_grav_mesh[0] = fac * a[0];

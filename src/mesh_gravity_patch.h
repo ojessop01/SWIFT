@@ -96,41 +96,63 @@ __attribute__((always_inline)) INLINE static int pm_mesh_patch_index(
 }
 
 /**
- * @brief Cloud in cell evaluation of the mesh patch
+ * @brief Interpolate the potential and accelerations from the mesh to the
+ * position of a particle.
  *
- * @param patch Pointer to the patch
- * @param i Integer x coordinate in the mesh patch
- * @param j Integer y coordinate in the mesh patch
- * @param k Integer z coordinate in the mesh patch
- * @param tx CIC parameter in the x direction
- * @param ty CIC parameter in the y direction
- * @param tz CIC parameter in the z direction
- * @param dx CIC parameter in the x direction
- * @param dy CIC parameter in the y direction
- * @param dz CIC parameter in the z direction
+ * We use CIC for the interpolation and a 5-point stencil along each axis for
+ * the accelerations. As both are linear operations, we combine their weights
+ * along each axis. The mesh then only has to be read along the three lines of
+ * cells crossing at the position of the particle.
  *
+ * @param mesh The mesh containing the potential.
+ * @param offset For each axis, the offset in the mesh array of the cells -2 to
+ * +3 away from the one containing the particle.
+ * @param t First CIC coefficient along each axis.
+ * @param d Second CIC coefficient along each axis.
+ * @param pot (return) The potential.
+ * @param acc (return) The accelerations in units of the mesh cell size.
  */
-__attribute__((always_inline)) INLINE static double pm_mesh_patch_CIC_get(
-    const struct pm_mesh_patch *patch, const int i, const int j, const int k,
-    const double tx, const double ty, const double tz, const double dx,
-    const double dy, const double dz) {
+__attribute__((always_inline)) INLINE static void mesh_interpolate_CIC(
+    const double *mesh, const size_t offset[3][6], const double t[3],
+    const double d[3], double *pot, double acc[3]) {
 
-  /* Remind the compiler that the arrays are nicely aligned */
-  swift_declare_aligned_ptr(const double, mesh, patch->mesh,
-                            SWIFT_CACHE_ALIGNMENT);
+  /* Combined weights of the CIC and of the 5-point stencil along each axis */
+  double w[3][6];
+  for (int n = 0; n < 3; ++n) {
+    w[n][0] = -(1. / 12.) * t[n];
+    w[n][1] = (2. / 3.) * t[n] - (1. / 12.) * d[n];
+    w[n][2] = (2. / 3.) * d[n];
+    w[n][3] = -(2. / 3.) * t[n];
+    w[n][4] = (1. / 12.) * t[n] - (2. / 3.) * d[n];
+    w[n][5] = (1. / 12.) * d[n];
+  }
 
-  double temp;
+  /* Weights of the CIC only */
+  const double c[3][2] = {{t[0], d[0]}, {t[1], d[1]}, {t[2], d[2]}};
 
-  /* Classic 3D CIC */
-  temp = mesh[pm_mesh_patch_index(patch, i + 0, j + 0, k + 0)] * tx * ty * tz;
-  temp += mesh[pm_mesh_patch_index(patch, i + 0, j + 0, k + 1)] * tx * ty * dz;
-  temp += mesh[pm_mesh_patch_index(patch, i + 0, j + 1, k + 0)] * tx * dy * tz;
-  temp += mesh[pm_mesh_patch_index(patch, i + 0, j + 1, k + 1)] * tx * dy * dz;
-  temp += mesh[pm_mesh_patch_index(patch, i + 1, j + 0, k + 0)] * dx * ty * tz;
-  temp += mesh[pm_mesh_patch_index(patch, i + 1, j + 0, k + 1)] * dx * ty * dz;
-  temp += mesh[pm_mesh_patch_index(patch, i + 1, j + 1, k + 0)] * dx * dy * tz;
-  temp += mesh[pm_mesh_patch_index(patch, i + 1, j + 1, k + 1)] * dx * dy * dz;
-  return temp;
+  *pot = 0.;
+  acc[0] = 0.;
+  acc[1] = 0.;
+  acc[2] = 0.;
+
+  /* Loop over the 2x2 cells used by the CIC perpendicular to each axis */
+  for (int i = 0; i < 2; ++i) {
+    for (int j = 0; j < 2; ++j) {
+
+      const double *line_x = &mesh[offset[1][i + 2] + offset[2][j + 2]];
+      const double *line_y = &mesh[offset[0][i + 2] + offset[2][j + 2]];
+      const double *line_z = &mesh[offset[0][i + 2] + offset[1][j + 2]];
+
+      for (int n = 0; n < 6; ++n) {
+        acc[0] += c[1][i] * c[2][j] * w[0][n] * line_x[offset[0][n]];
+        acc[1] += c[0][i] * c[2][j] * w[1][n] * line_y[offset[1][n]];
+        acc[2] += c[0][i] * c[1][j] * w[2][n] * line_z[offset[2][n]];
+      }
+
+      *pot += c[0][i] * c[1][j] *
+              (t[2] * line_z[offset[2][2]] + d[2] * line_z[offset[2][3]]);
+    }
+  }
 }
 
 /**
