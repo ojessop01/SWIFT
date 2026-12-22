@@ -119,5 +119,17 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  /* Verify that the interactions remain fully truncated at any large distance
+   */
+  for (float r_over_r_s = 12.f; r_over_r_s < 1e4f; r_over_r_s *= 1.01f) {
+
+    float corr_f, corr_pot;
+    kernel_long_grav_eval(r_over_r_s, &corr_f, &corr_pot);
+    if (!(corr_f >= 0.f && corr_f < 1e-14f))
+      error("Invalid corr_f=%e for r/r_s=%e", corr_f, r_over_r_s);
+    if (!(corr_pot >= 0.f && corr_pot < 1e-14f))
+      error("Invalid corr_pot=%e for r/r_s=%e", corr_pot, r_over_r_s);
+  }
+
   return 0;
 }
