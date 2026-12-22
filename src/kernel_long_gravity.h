@@ -26,6 +26,7 @@
 #include "const.h"
 #include "exp.h"
 #include "inline.h"
+#include "minmax.h"
 
 /* Standard headers */
 #include <float.h>
@@ -83,7 +84,9 @@ kernel_long_grav_derivatives(const float r, const float r_s_inv,
   const float u2 = u * u;
   const float u4 = u2 * u2;
 
-  const float exp_u2 = expf(-u2);
+  /* Note: the approximation is only valid for exponents > -87. The interactions
+   * are fully truncated well before that. */
+  const float exp_u2 = optimized_expf(-min(u2, 80.f));
 
   /* Compute erfcf(u) using eq. 7.1.26 of
    * Abramowitz & Stegun, 1972.
@@ -210,7 +213,10 @@ kernel_long_grav_eval(const float r_over_r_s, float *restrict corr_f,
 
   const float u = 0.5f * r_over_r_s;
   const float u2 = u * u;
-  const float exp_u2 = expf(-u2);
+
+  /* Note: the approximation is only valid for exponents > -87. The interactions
+   * are fully truncated well before that. */
+  const float exp_u2 = optimized_expf(-min(u2, 80.f));
 
   /* Compute erfcf(u) using eq. 7.1.26 of
    * Abramowitz & Stegun, 1972.
