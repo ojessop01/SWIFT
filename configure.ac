@@ -1428,7 +1428,8 @@ AC_ARG_WITH([lustreapi],
 
 if test "x$with_lustreapi" != "xno"; then
    if test "x$with_lustreapi" != "xyes" -a "x$with_lustreapi" != "x"; then
-      LUSTREAPI_LIBS="-L$with_lustreapi -llustreapi"
+      # Search both lib64 and lib under the user-supplied prefix.
+      LUSTREAPI_LIBS="-L$with_lustreapi/lib64 -L$with_lustreapi/lib -llustreapi"
       LUSTREAPI_INCS="-I$with_lustreapi/include"
    else
       LUSTREAPI_LIBS="-llustreapi"
@@ -1440,7 +1441,9 @@ if test "x$with_lustreapi" != "xno"; then
    if test "$have_lustreapi" = "yes"; then
       AC_DEFINE([HAVE_LUSTREAPI],1,[The lustre API library appears to be present.])
    else
+      # Clear both flags on failure so an unusable prefix does not leak into builds.
       LUSTREAPI_LIBS=""
+      LUSTREAPI_INCS=""
    fi
 fi
 AC_SUBST([LUSTREAPI_LIBS])

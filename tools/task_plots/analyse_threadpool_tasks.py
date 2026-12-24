@@ -28,6 +28,7 @@ You should have received a copy of the GNU Lesser General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """
 
+import ast
 import pylab as pl
 import sys
 import argparse
@@ -60,7 +61,8 @@ with_html = args.html
 with open(infile) as infid:
     head = [next(infid) for x in range(2)]
 header = head[1][2:].strip()
-header = eval(header)
+# Parse the header dict safely without allowing arbitrary code execution.
+header = ast.literal_eval(header)
 nthread = int(header["num_threads"]) + 1
 CPU_CLOCK = float(header["cpufreq"]) / 1000.0
 print("Number of threads: ", nthread - 1)

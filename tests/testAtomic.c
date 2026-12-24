@@ -103,11 +103,16 @@ int main(int argc, char *argv[]) {
   const double rel_sum_f = 0.5 * fabs(diff_sum_f) / sum_sum_f;
   message("Real sum = %.7e -- atomic sum = %.7e rel=%e", real_sum_f,
           atomic_sum_f, rel_sum_f);
+  /* Fail the test on mismatch instead of only logging the sums. */
+  if (rel_sum_f > 1e-2) {
+    error("Atomic float sum mismatch: real=%.7e atomic=%.7e rel=%e", real_sum_f,
+          atomic_sum_f, rel_sum_f);
+  }
 
   /* long long case */
 
   /* Compute the real answer */
-  long long real_sum_ll = 0.f;
+  long long real_sum_ll = 0LL;
   for (int i = 0; i < array_size; ++i) {
     real_sum_ll += array_ll[i];
   }
@@ -122,6 +127,11 @@ int main(int argc, char *argv[]) {
   const double rel_sum_ll = 0.5 * fabs(diff_sum_ll) / sum_sum_ll;
   message("Real sum = %lld -- atomic sum = %lld rel=%e", real_sum_ll,
           atomic_sum_ll, rel_sum_ll);
+  /* Integer atomic additions must match the serial sum exactly. */
+  if (real_sum_ll != atomic_sum_ll) {
+    error("Atomic long long sum mismatch: real=%lld atomic=%lld", real_sum_ll,
+          atomic_sum_ll);
+  }
 
   /*** Test the inc atomic ops *******************************/
 
@@ -137,6 +147,11 @@ int main(int argc, char *argv[]) {
   const double rel_inc_ll = 0.5 * fabs(diff_inc_ll) / sum_inc_ll;
   message("Real inc = %lld -- atomic inc = %lld rel=%e", real_inc_ll,
           atomic_inc_ll, rel_inc_ll);
+  /* Integer atomic increments must match the serial count exactly. */
+  if (real_inc_ll != atomic_inc_ll) {
+    error("Atomic long long inc mismatch: real=%lld atomic=%lld", real_inc_ll,
+          atomic_inc_ll);
+  }
 
   /* Be clean */
   threadpool_clean(&tp);

@@ -35,17 +35,18 @@ endif
 # Common flags
 MYFLAGS =
 
-# Add the source directory and the non-standard paths to the included library headers to CFLAGS
+# Add the source directory and the non-standard paths to the included library headers to CFLAGS.
+# Match the configure.ac AC_SUBST names (e.g. LUSTREAPI_INCS, SUNDIALS_INCS).
 AM_CFLAGS = -I$(top_srcdir)/src -I$(top_srcdir)/argparse $(HDF5_CPPFLAGS) \
 	$(GSL_INCS) $(FFTW_INCS) $(NUMA_INCS) $(GRACKLE_INCS) \
-	$(CHEALPIX_CFLAGS) $(LUSTREAPI_CFLAGS) $(AGAMA_INCS)
+	$(SUNDIALS_INCS) $(CHEALPIX_CFLAGS) $(LUSTREAPI_INCS) $(AGAMA_INCS)
 
 AM_LDFLAGS = $(HDF5_LDFLAGS)
 
-# Extra libraries.
-EXTRA_LIBS = $(GSL_LIBS) $(HDF5_LIBS) $(FFTW_LIBS) $(NUMA_LIBS) $(PROFILER_LIBS) \
+# Extra libraries (include optional GMP and SUNDIALS dependencies when enabled).
+EXTRA_LIBS = $(GSL_LIBS) $(GMP_LIBS) $(HDF5_LIBS) $(FFTW_LIBS) $(NUMA_LIBS) $(PROFILER_LIBS) \
 	$(TCMALLOC_LIBS) $(JEMALLOC_LIBS) $(TBBMALLOC_LIBS) $(GRACKLE_LIBS) \
-	$(CHEALPIX_LIBS) $(LUSTREAPI_LIBS) $(AGAMA_LIBS)
+	$(SUNDIALS_LIBS) $(CHEALPIX_LIBS) $(LUSTREAPI_LIBS) $(AGAMA_LIBS)
 
 # MPI libraries.
 MPI_LIBS = $(PARMETIS_LIBS) $(METIS_LIBS) $(MPI_THREAD_LIBS) $(FFTW_MPI_LIBS)
