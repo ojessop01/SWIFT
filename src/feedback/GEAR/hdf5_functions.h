@@ -86,6 +86,7 @@ io_read_string_array_attribute(hid_t grp, const char *name, char *data,
 
   /* Cleanup */
   free(tmp);
+  H5Tclose(type);
   H5Aclose(h_attr);
 }
 

@@ -475,11 +475,14 @@ __attribute__((always_inline)) INLINE static void black_holes_swallow_part(
  * @param with_cosmology Are we running with cosmology?
  * @param props The properties of the black hole scheme.
  * @param constants The physical constants in internal units.
+ * @param dim The dimensions of the simulation box.
+ * @param periodic Are we running with periodic boundary conditions?
  */
 __attribute__((always_inline)) INLINE static void black_holes_swallow_bpart(
     struct bpart *bpi, const struct bpart *bpj, const struct cosmology *cosmo,
     const double time, const int with_cosmology,
-    const struct black_holes_props *props, const struct phys_const *constants) {
+    const struct black_holes_props *props, const struct phys_const *constants,
+    const double dim[3], const int periodic) {
 
   /* Get the current dynamical masses */
   const float bpi_dyn_mass = bpi->mass;
@@ -826,17 +829,25 @@ __attribute__((always_inline)) INLINE static void black_holes_prepare_feedback(
   /* Increase the subgrid angular momentum according to what we accreted
    * Note that this is already in physical units, a factors from velocity and
    * radius cancel each other. Also, the circular velocity contains an extra
-   * smoothing length factor that we undo here. */
+   * 1 / h factor from black_holes_end_density that we undo here. */
   bp->accreted_angular_momentum[0] +=
-      bp->circular_velocity_gas[0] * mass_rate * dt / bp->h;
+      bp->circular_velocity_gas[0] * mass_rate * dt * bp->h;
   bp->accreted_angular_momentum[1] +=
-      bp->circular_velocity_gas[1] * mass_rate * dt / bp->h;
+      bp->circular_velocity_gas[1] * mass_rate * dt * bp->h;
   bp->accreted_angular_momentum[2] +=
-      bp->circular_velocity_gas[2] * mass_rate * dt / bp->h;
+      bp->circular_velocity_gas[2] * mass_rate * dt * bp->h;
 
   /* Below we compute energy required to have a feedback event(s)
    * Note that we have subtracted the particles we swallowed from the ngb_mass
    * and num_ngbs accumulators. */
+  /* Guard against zero remaining neighbours after swallowing all gas in the
+   * kernel (avoids division by num_ngbs == 0 below). */
+  if (bp->num_ngbs <= 0 || bp->ngb_mass <= 0.f) {
+    bp->dt_heat = FLT_MAX;
+    bp->to_distribute.AGN_number_of_energy_injections = 0;
+    bp->to_distribute.AGN_delta_u = 0.f;
+    return;
+  }
 
   /* Now find the temperature increase for a possible feedback event */
   const double delta_T = black_hole_feedback_delta_T(bp, props, cosmo);
@@ -1078,15 +1089,15 @@ __attribute__((always_inline)) INLINE static void black_holes_end_reposition(
       double repos_vel = black_holes_get_repositioning_speed(bp, props, cosmo);
 
       /* Convert target reposition velocity to a fractional reposition
-       * along reposition.delta_x */
+       * along reposition.delta_x (converting comoving d to physical) */
       const double dx = bp->reposition.delta_x[0];
       const double dy = bp->reposition.delta_x[1];
       const double dz = bp->reposition.delta_x[2];
-      const double d = sqrt(dx * dx + dy * dy + dz * dz);
+      const double d_phys = sqrt(dx * dx + dy * dy + dz * dz) * cosmo->a;
 
       /* Exclude the pathological case of repositioning by zero distance */
-      if (d > 0) {
-        double repos_frac = repos_vel * dt / d;
+      if (d_phys > 0.) {
+        double repos_frac = repos_vel * dt / d_phys;
 
         /* We should never get negative repositioning fractions... */
         if (repos_frac < 0)
@@ -1097,7 +1108,7 @@ __attribute__((always_inline)) INLINE static void black_holes_end_reposition(
          * actual potential minimum. */
         if (repos_frac > 1) {
           repos_frac = 1.;
-          repos_vel = repos_frac * d / dt;
+          repos_vel = repos_frac * d_phys / dt;
         }
 
         bp->last_repos_vel = (float)repos_vel;

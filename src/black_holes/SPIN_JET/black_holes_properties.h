@@ -20,6 +20,7 @@
 #ifndef SWIFT_SPIN_JET_BLACK_HOLES_PROPERTIES_H
 #define SWIFT_SPIN_JET_BLACK_HOLES_PROPERTIES_H
 
+#include "black_holes_parameters.h"
 #include "chemistry.h"
 #include "hydro_properties.h"
 #include "string.h"
@@ -890,8 +891,15 @@ INLINE static void black_holes_props_init(struct black_holes_props *bp,
 
   bp->N_jet = parser_get_param_float(params, "SPINJETAGN:N_jet");
 
-  if (bp->N_jet % 2 != 0) {
-    error("The N_jet parameter must be divisible by two, not %d", bp->N_jet);
+  if (bp->N_jet <= 0 || bp->N_jet % 2 != 0) {
+    error("The N_jet parameter must be a positive multiple of two, not %d",
+          bp->N_jet);
+  }
+  if (bp->N_jet > spinjet_blackhole_number_of_rays) {
+    error(
+        "The N_jet parameter (%d) cannot exceed "
+        "spinjet_blackhole_number_of_rays (%d)",
+        bp->N_jet, spinjet_blackhole_number_of_rays);
   }
 
   char temp5[PARSER_MAX_LINE_SIZE];
