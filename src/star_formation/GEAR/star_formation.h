@@ -461,10 +461,11 @@ __attribute__((always_inline)) INLINE static void star_formation_end_density(
   xp->sf_data.div_v = p->density.div_v;
   xp->sf_data.div_v += hydro_dimension * cosmo->H;
 #elif GASOLINE_SPH
-  /* Copy the velocity divergence */
-  xp->sf_data.div_v = (1. / 3.) * (p->viscosity.velocity_gradient[0][0] +
-                                   p->viscosity.velocity_gradient[1][1] +
-                                   p->viscosity.velocity_gradient[2][2]);
+  /* Copy the physical velocity divergence (trace of the physical velocity
+   * gradient tensor, which already includes cosmo->a2_inv and Hubble flow). */
+  xp->sf_data.div_v = p->viscosity.velocity_gradient[0][0] +
+                      p->viscosity.velocity_gradient[1][1] +
+                      p->viscosity.velocity_gradient[2][2];
 #elif HOPKINS_PU_SPH
   xp->sf_data.div_v = p->density.div_v;
 #elif defined(GIZMO_MFV_SPH) || defined(GIZMO_MFM_SPH)
@@ -600,8 +601,12 @@ star_formation_first_init_stats(struct star_formation *star_form,
                 MPI_COMM_WORLD);
 #endif
 
-  star_form->mass_stars =
-      avg_mass / (e->total_nr_parts * star_form->n_stars_per_part);
+  if (e->total_nr_parts > 0 && star_form->n_stars_per_part > 0) {
+    star_form->mass_stars =
+        avg_mass / (e->total_nr_parts * star_form->n_stars_per_part);
+  } else {
+    star_form->mass_stars = 0.;
+  }
 
   if (e->nodeID == 0) {
     message("Mass new stars: %g", star_form->mass_stars);

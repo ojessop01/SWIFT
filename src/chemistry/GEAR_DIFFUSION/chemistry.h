@@ -45,9 +45,13 @@
  * @param p the gas particles.
  * @param xp the additional properties of the gas particles.
  * @param sp the new created star particle with its properties.
+ * @param chem_data The global properties of the chemistry scheme.
+ * @param cosmo The current cosmological model.
  */
 INLINE static void chemistry_copy_star_formation_properties(
-    struct part *p, const struct xpart *xp, struct spart *sp) {
+    struct part *p, const struct xpart *xp, struct spart *sp,
+    const struct chemistry_global_data *chem_data,
+    const struct cosmology *cosmo) {
 
   float mass = hydro_get_mass(p);
 
@@ -112,12 +116,19 @@ static INLINE void chemistry_scale_initial_metallicities(
 
   /* Scale the initial metallicities */
   char txt[DESCRIPTION_BUFFER_SIZE] = "Scaling initial metallicities by:";
+  size_t pos = strlen(txt);
   for (int i = 0; i < GEAR_CHEMISTRY_ELEMENT_COUNT; i++) {
     data->initial_metallicities[i] *= sol_ab[i];
-    char tmp[10];
-    sprintf(tmp, " %.2g", sol_ab[i]);
-    strcat(txt, tmp);
+    if (pos < sizeof(txt) - 1) {
+      int n = snprintf(txt + pos, sizeof(txt) - pos, " %.2g", sol_ab[i]);
+      if (n > 0) {
+        pos += (size_t)n < sizeof(txt) - pos ? (size_t)n
+                                             : sizeof(txt) - pos - 1;
+      }
+    }
   }
+
+  free(sol_ab);
 
   if (engine_rank == 0) {
     message("%s", txt);
@@ -291,6 +302,39 @@ __attribute__((always_inline)) INLINE static void chemistry_end_density(
 }
 
 /**
+ * @brief Finishes the gradient calculation.
+ *
+ * Nothing to do here.
+ *
+ * @param p The particle to act upon.
+ * @param cd The global properties of the chemistry scheme.
+ */
+__attribute__((always_inline)) INLINE static void chemistry_end_gradient(
+    struct part *p, const struct chemistry_global_data *cd) {}
+
+/**
+ * @brief Prepare a particle for the force calculation.
+ *
+ * Resets the metal diffusion time derivatives before the force loop.
+ *
+ * @param p The particle to act upon.
+ * @param xp The extended particle data to act upon.
+ * @param cosmo The current cosmological model.
+ * @param dt_alpha The time-step used to evolve non-cosmological quantities.
+ * @param dt_therm The time-step used to evolve hydrodynamical quantities.
+ * @param cd The global properties of the chemistry scheme.
+ */
+__attribute__((always_inline)) INLINE static void chemistry_prepare_force(
+    struct part *restrict p, struct xpart *restrict xp,
+    const struct cosmology *cosmo, const float dt_alpha, const float dt_therm,
+    const struct chemistry_global_data *cd) {
+
+  for (int i = 0; i < GEAR_CHEMISTRY_ELEMENT_COUNT; i++) {
+    p->chemistry_data.metal_mass_dt[i] = 0.;
+  }
+}
+
+/**
  * @brief Updates to the chemistry data after the hydro force loop.
  *
  * @param p The particle to act upon.
@@ -298,29 +342,27 @@ __attribute__((always_inline)) INLINE static void chemistry_end_density(
  * @param with_cosmology Are we running with the cosmology?
  * @param time Current time of the simulation.
  * @param dt Time step (in physical units).
+ * @param cd The global properties of the chemistry scheme.
  */
 __attribute__((always_inline)) INLINE static void chemistry_end_force(
     struct part *restrict p, const struct cosmology *cosmo,
-    const int with_cosmology, const double time, const double dt) {
-  if (dt == 0) {
+    const int with_cosmology, const double time, const double dt,
+    const struct chemistry_global_data *cd) {
+  if (dt == 0.) {
     return;
   }
 
   struct chemistry_part_data *ch = &p->chemistry_data;
-  const float h_inv = cosmo->a / p->h;
-  const float h_inv_dim = pow_dimension(h_inv); /* 1/h^d */
-  /* Missing factors in iact. */
-  const float factor = h_inv_dim * h_inv;
 
-  const double sum = 0;
+  double sum = 0.;
   for (int i = 0; i < GEAR_CHEMISTRY_ELEMENT_COUNT; i++) {
-    ch->metal_mass[i] += ch->metal_mass_dt[i] * dt * factor;
+    ch->metal_mass[i] += ch->metal_mass_dt[i] * dt;
     /* Make sure that the metallicity is 0 <= x <= 1 */
-    if (ch->metal_mass[i] < 0 || ch->metal_mass[i] > hydro_get_mass(p)) {
+    if (ch->metal_mass[i] < 0. || ch->metal_mass[i] > hydro_get_mass(p)) {
       error("Negative mass or mass fraction larger than 1.");
     }
     /* Make sure that we do not have more metals than the sum. */
-    if (i != GEAR_CHEMISTRY_ELEMENT_COUNT) {
+    if (i != GEAR_CHEMISTRY_ELEMENT_COUNT - 1) {
       sum += ch->metal_mass[i];
     } else if (sum > ch->metal_mass[i]) {
       error("Found more individual elements than the sum of all of them.");
@@ -352,7 +394,7 @@ chemistry_part_has_no_neighbours(struct part *restrict p,
 /**
  * @brief Computes the chemistry-related time-step constraint.
  *
- * No constraints in the GEAR model (no diffusion) --> FLT_MAX
+ * Enforces the explicit diffusion stability criterion dt <= C_CFL * h^2 / D.
  *
  * @param phys_const The physical constants in internal units.
  * @param cosmo The current cosmological model.
@@ -367,6 +409,12 @@ __attribute__((always_inline)) INLINE static float chemistry_timestep(
     const struct unit_system *restrict us,
     const struct hydro_props *hydro_props,
     const struct chemistry_global_data *cd, const struct part *restrict p) {
+
+  const float diff_coef = p->chemistry_data.diff_coef;
+  if (diff_coef > 0.f) {
+    const float h_phys = cosmo->a * p->h;
+    return hydro_props->CFL_condition * h_phys * h_phys / diff_coef;
+  }
   return FLT_MAX;
 }
 
@@ -618,5 +666,22 @@ chemistry_get_star_total_metal_mass_for_stats(const struct spart *restrict sp) {
              .metal_mass_fraction[GEAR_CHEMISTRY_ELEMENT_COUNT - 1] *
          sp->mass;
 }
+
+/**
+ * @brief Extra chemistry operations to be done during the drift.
+ *
+ * Nothing to do here.
+ *
+ * @param p Particle to act upon.
+ * @param xp The extended particle data to act upon.
+ * @param dt_drift The drift time-step for positions.
+ * @param dt_therm The drift time-step for thermal quantities.
+ * @param cosmo The current cosmological model.
+ * @param chem_data The global properties of the chemistry scheme.
+ */
+__attribute__((always_inline)) INLINE static void chemistry_predict_extra(
+    struct part *p, struct xpart *xp, float dt_drift, float dt_therm,
+    const struct cosmology *cosmo,
+    const struct chemistry_global_data *chem_data) {}
 
 #endif /* SWIFT_CHEMISTRY_GEAR_DIFFUSION_H */

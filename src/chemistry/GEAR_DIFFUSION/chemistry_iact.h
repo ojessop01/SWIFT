@@ -55,7 +55,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_chemistry(
 
   /* Get r */
   const float r = sqrtf(r2);
-  const float r_inv = 1.f / r;
+  const float r_inv = (r > 0.f) ? 1.f / r : 0.f;
 
   /* Compute the kernel function for pi */
   const float ui = r / hi;
@@ -117,7 +117,7 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_chemistry(
 
   /* Get r */
   const float r = sqrtf(r2);
-  const float r_inv = 1.f / r;
+  const float r_inv = (r > 0.f) ? 1.f / r : 0.f;
 
   /* Compute the kernel function for pi */
   const float ui = r / hi;
@@ -207,60 +207,56 @@ __attribute__((always_inline)) INLINE static void runner_iact_diffusion(
   struct chemistry_part_data *chi = &pi->chemistry_data;
   struct chemistry_part_data *chj = &pj->chemistry_data;
 
-  /* No need to diffuse if both particles are not diffusing. */
-  if (chj->diff_coef > 0 && chi->diff_coef > 0) {
+  /* No need to diffuse if neither particle has a positive diffusion
+   * coefficient, or if the particles coincide. */
+  if ((chi->diff_coef > 0.f || chj->diff_coef > 0.f) && r2 > 0.f) {
 
-    /* Get mass */
-    const float mj = hydro_get_mass(pj);
+    /* Get masses and physical densities */
     const float mi = hydro_get_mass(pi);
-    const float rhoj = hydro_get_physical_density(pj, cosmo);
+    const float mj = hydro_get_mass(pj);
     const float rhoi = hydro_get_physical_density(pi, cosmo);
+    const float rhoj = hydro_get_physical_density(pj, cosmo);
 
     float wi, wj, dwi_dx, dwj_dx;
 
-    /* Get r */
+    /* Get comoving r and physical 1/r */
     const float r = sqrtf(r2);
+    const float r_phys_inv = cosmo->a_inv / r;
 
-    /* part j */
-    /* Get the kernel for hj */
+    /* Physical smoothing lengths: h_phys = a * h => 1 / h_phys = a_inv / h */
+    const float hi_inv = 1.0f / hi;
     const float hj_inv = 1.0f / hj;
+    const float hi_phys_inv = cosmo->a_inv * hi_inv;
+    const float hj_phys_inv = cosmo->a_inv * hj_inv;
+    const float hi_phys_inv_dim_plus_one = pow_dimension_plus_one(hi_phys_inv);
+    const float hj_phys_inv_dim_plus_one = pow_dimension_plus_one(hj_phys_inv);
 
-    /* Compute the kernel function for pj */
+    /* Compute the kernel derivatives for pi and pj */
+    const float xi = r * hi_inv;
+    kernel_deval(xi, &wi, &dwi_dx);
     const float xj = r * hj_inv;
     kernel_deval(xj, &wj, &dwj_dx);
 
-    /* part i */
-    /* Get the kernel for hi */
-    const float hi_inv = 1.0f / hi;
+    /* Symmetrized physical kernel gradient divided by physical distance */
+    const float dW_bar_dr = 0.5f *
+                            (dwi_dx * hi_phys_inv_dim_plus_one +
+                             dwj_dx * hj_phys_inv_dim_plus_one) *
+                            r_phys_inv;
 
-    /* Compute the kernel function for pi */
-    const float xi = r * hi_inv;
-    kernel_deval(xi, &wi, &dwi_dx);
+    /* Symmetric pairwise diffusion prefactor for d(metal_mass)/dt following
+     * Shen et al. (2010) */
+    const float coef = 2.f * mi * mj * (chi->diff_coef + chj->diff_coef) /
+                       (rhoi + rhoj) * dW_bar_dr;
 
-    /* Get 1/r */
-    const float r_inv = 1.f / sqrtf(r2);
-
-    const float wi_dr = dwi_dx * r_inv;
-    const float wj_dr = dwj_dx * r_inv;
-
-    const float mj_dw_r = mj * wi_dr;
-    const float mi_dw_r = mi * wj_dr;
-
-    /* Compute the diffusion coefficient <D> / <rho> in physical units. */
-    const float coef = 2. * (chi->diff_coef + chj->diff_coef) / (rhoi + rhoj);
-
-    const float coef_i = coef * mj_dw_r;
-    const float coef_j = coef * mi_dw_r;
-
-    /* Compute the time derivative */
-    const float inv_mi = 1.f / hydro_get_mass(pi);
-    const float inv_mj = 1.f / hydro_get_mass(pj);
+    /* Compute the conservative pairwise metal mass rate */
+    const float inv_mi = 1.f / mi;
+    const float inv_mj = 1.f / mj;
     for (int i = 0; i < GEAR_CHEMISTRY_ELEMENT_COUNT; i++) {
       const double mi_frac = chi->metal_mass[i] * inv_mi;
       const double mj_frac = chj->metal_mass[i] * inv_mj;
-      const double dm = mi_frac - mj_frac;
-      chi->metal_mass_dt[i] += coef_i * dm;
-      chj->metal_mass_dt[i] -= coef_j * dm;
+      const double delta = coef * (mi_frac - mj_frac);
+      chi->metal_mass_dt[i] += delta;
+      chj->metal_mass_dt[i] -= delta;
     }
   }
 }
@@ -293,45 +289,53 @@ __attribute__((always_inline)) INLINE static void runner_iact_nonsym_diffusion(
   struct chemistry_part_data *chi = &pi->chemistry_data;
   struct chemistry_part_data *chj = &pj->chemistry_data;
 
-  if (chj->diff_coef > 0 && chi->diff_coef > 0) {
+  if ((chi->diff_coef > 0.f || chj->diff_coef > 0.f) && r2 > 0.f) {
 
-    /* Get mass */
+    /* Get masses and physical densities */
+    const float mi = hydro_get_mass(pi);
     const float mj = hydro_get_mass(pj);
-    const float rhoj = hydro_get_physical_density(pj, cosmo);
     const float rhoi = hydro_get_physical_density(pi, cosmo);
+    const float rhoj = hydro_get_physical_density(pj, cosmo);
 
-    float wi, dwi_dx;
+    float wi, wj, dwi_dx, dwj_dx;
 
-    /* Get r */
+    /* Get comoving r and physical 1/r */
     const float r = sqrtf(r2);
+    const float r_phys_inv = cosmo->a_inv / r;
 
-    /* part i */
-    /* Get the kernel for hi */
+    /* Physical smoothing lengths: h_phys = a * h => 1 / h_phys = a_inv / h */
     const float hi_inv = 1.0f / hi;
+    const float hj_inv = 1.0f / hj;
+    const float hi_phys_inv = cosmo->a_inv * hi_inv;
+    const float hj_phys_inv = cosmo->a_inv * hj_inv;
+    const float hi_phys_inv_dim_plus_one = pow_dimension_plus_one(hi_phys_inv);
+    const float hj_phys_inv_dim_plus_one = pow_dimension_plus_one(hj_phys_inv);
 
-    /* Compute the kernel function for pi */
+    /* Compute the kernel derivatives for pi and pj */
     const float xi = r * hi_inv;
     kernel_deval(xi, &wi, &dwi_dx);
+    const float xj = r * hj_inv;
+    kernel_deval(xj, &wj, &dwj_dx);
 
-    /* Get 1/r */
-    const float r_inv = 1.f / sqrtf(r2);
-    const float wi_dr = dwi_dx * r_inv;
+    /* Symmetrized physical kernel gradient divided by physical distance */
+    const float dW_bar_dr = 0.5f *
+                            (dwi_dx * hi_phys_inv_dim_plus_one +
+                             dwj_dx * hj_phys_inv_dim_plus_one) *
+                            r_phys_inv;
 
-    const float mj_dw_r = mj * wi_dr;
-
-    /* Compute the diffusion coefficient <D> / <rho> in physical units. */
-    const float coef = 2. * (chi->diff_coef + chj->diff_coef) / (rhoi + rhoj);
-
-    const float coef_i = coef * mj_dw_r;
+    /* Symmetric pairwise diffusion prefactor for d(metal_mass)/dt following
+     * Shen et al. (2010) */
+    const float coef = 2.f * mi * mj * (chi->diff_coef + chj->diff_coef) /
+                       (rhoi + rhoj) * dW_bar_dr;
 
     /* Compute the time derivative */
-    const float inv_mi = 1.f / hydro_get_mass(pi);
-    const float inv_mj = 1.f / hydro_get_mass(pj);
+    const float inv_mi = 1.f / mi;
+    const float inv_mj = 1.f / mj;
     for (int i = 0; i < GEAR_CHEMISTRY_ELEMENT_COUNT; i++) {
       const double mi_frac = chi->metal_mass[i] * inv_mi;
       const double mj_frac = chj->metal_mass[i] * inv_mj;
-      const double dm = mi_frac - mj_frac;
-      chi->metal_mass_dt[i] += coef_i * dm;
+      const double delta = coef * (mi_frac - mj_frac);
+      chi->metal_mass_dt[i] += delta;
     }
   }
 }

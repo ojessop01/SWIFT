@@ -301,16 +301,30 @@ INLINE static void stars_get_luminosities(
   const int count_Z = eagle_stars_lum_tables_N_Z;
   const int count_ages = eagle_stars_lum_tables_N_ages;
 
-  /* Get star properties (all in internal units */
+  /* Background star particles have zero luminosity */
+  if (sp->birth_time == -1.) {
+    for (int i = 0; i < (int)luminosity_bands_count; ++i) {
+      luminosities[i] = 0.f;
+    }
+    return;
+  }
+
+  /* Get star properties (all in internal units) */
   const float Z =
       chemistry_get_star_total_metal_mass_fraction_for_luminosity(sp);
   const float mass = sp->mass_init;
   float age;
-  if (with_cosmology)
-    age = cosmology_get_delta_time_from_scale_factors(
-        cosmo, sp->birth_scale_factor, cosmo->a);
-  else
-    age = time - sp->birth_time;
+  if (with_cosmology) {
+    /* Deal with rounding issues */
+    if (sp->birth_scale_factor >= cosmo->a) {
+      age = 0.f;
+    } else {
+      age = cosmology_get_delta_time_from_scale_factors(
+          cosmo, sp->birth_scale_factor, cosmo->a);
+    }
+  } else {
+    age = (time > sp->birth_time) ? (float)(time - sp->birth_time) : 0.f;
+  }
 
   /* Convert to the units of the tables */
   const float mass_Msun = mass / phys_const->const_solar_mass;

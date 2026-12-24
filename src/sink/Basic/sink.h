@@ -32,6 +32,7 @@
 #include "cooling.h"
 #include "feedback.h"
 #include "minmax.h"
+#include "periodic.h"
 #include "random.h"
 #include "sink_part.h"
 #include "sink_properties.h"
@@ -379,10 +380,12 @@ INLINE static void sink_copy_properties(
  * @param p The #part that is swallowed.
  * @param xp The #xpart that is swallowed.
  * @param cosmo The current cosmological model.
+ * @param periodic Are we running with periodic boundary conditions?
+ * @param dim The box dimensions.
  */
 __attribute__((always_inline)) INLINE static void sink_swallow_part(
     struct sink *sp, const struct part *p, const struct xpart *xp,
-    const struct cosmology *cosmo) {
+    const struct cosmology *cosmo, const int periodic, const double dim[3]) {
 
   /* Get the current dynamical masses */
   const float gas_mass = hydro_get_mass(p);
@@ -393,8 +396,14 @@ __attribute__((always_inline)) INLINE static void sink_swallow_part(
   sp->gpart->mass += gas_mass;
 
   /* Comoving and physical distance between the particles */
-  const float dx[3] = {sp->x[0] - p->x[0], sp->x[1] - p->x[1],
-                       sp->x[2] - p->x[2]};
+  double dx_d[3] = {sp->x[0] - p->x[0], sp->x[1] - p->x[1],
+                    sp->x[2] - p->x[2]};
+  if (periodic) {
+    dx_d[0] = nearest(dx_d[0], dim[0]);
+    dx_d[1] = nearest(dx_d[1], dim[1]);
+    dx_d[2] = nearest(dx_d[2], dim[2]);
+  }
+  const float dx[3] = {(float)dx_d[0], (float)dx_d[1], (float)dx_d[2]};
   const float dx_physical[3] = {dx[0] * cosmo->a, dx[1] * cosmo->a,
                                 dx[2] * cosmo->a};
 
