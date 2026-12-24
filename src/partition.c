@@ -753,10 +753,10 @@ int partition_space_to_space(double *oldh, double *oldcdim, int *oldnodeIDs,
     for (int j = 0; j < s->cdim[1]; j++) {
       for (int k = 0; k < s->cdim[2]; k++) {
 
-        /* Scale indices to old cell space. */
-        const int ii = rint(i * s->iwidth[0] * oldh[0]);
-        const int jj = rint(j * s->iwidth[1] * oldh[1]);
-        const int kk = rint(k * s->iwidth[2] * oldh[2]);
+        /* Get the old cell containing the centre of the new one. */
+        const int ii = (i + 0.5) * s->width[0] / oldh[0];
+        const int jj = (j + 0.5) * s->width[1] / oldh[1];
+        const int kk = (k + 0.5) * s->width[2] / oldh[2];
 
         const int cid = cell_getid(s->cdim, i, j, k);
         const int oldcid = cell_getid(oldcdim, ii, jj, kk);
