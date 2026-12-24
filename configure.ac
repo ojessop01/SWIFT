@@ -3545,6 +3545,7 @@ AC_CONFIG_FILES([tests/testFormat.sh], [chmod +x tests/testFormat.sh])
 AC_CONFIG_FILES([tests/testNeutrinoCosmology.sh], [chmod +x tests/testNeutrinoCosmology.sh])
 AC_CONFIG_FILES([tests/testNeighbourRecursion.sh], [chmod +x tests/testNeighbourRecursion.sh])
 AC_CONFIG_FILES([tests/testCustomMPI.sh], [chmod +x tests/testCustomMPI.sh])
+AC_CONFIG_FILES([tests/testDistributedLabels.sh], [chmod +x tests/testDistributedLabels.sh])
 AC_CONFIG_FILES([tests/output_list_params.yml])
 AC_CONFIG_FILES([tests/selectOutputParameters.yml])
 

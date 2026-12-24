@@ -847,7 +847,7 @@ void write_output_distributed(struct engine *e,
   int snap_count = -1;
   int number_digits = -1;
   if (output_list && output_list->alternative_labels_on) {
-    snap_count = output_list->snapshot_labels[snap_count];
+    snap_count = output_list->snapshot_labels[output_list->cur_ind];
     number_digits = 0;
   } else if (e->snapshot_invoke_stf) {
     snap_count = e->stf_output_count;
