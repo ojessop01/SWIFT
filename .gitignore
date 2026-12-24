@@ -95,6 +95,8 @@ tests/testActivePair
 tests/testActivePair.sh
 tests/testCustomMPI
 tests/testCustomMPI.sh
+tests/testLustreChecks
+tests/testLustreChecks.sh
 tests/brute_force_periodic_BC_standard.dat
 tests/swift_periodic_BC_standard.dat
 tests/brute_force_periodic_BC_pertrubed.dat
@@ -209,6 +211,7 @@ tests/testEOS*.png
 tests/testUtilities
 tests/testCosmologyAccuracy
 tests/testOutputList
+tests/testLustreStore
 tests/testCbrt
 tests/testFormat.sh
 tests/testCooling

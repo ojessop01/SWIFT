@@ -35,7 +35,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testThreadpool testDump testCSDS testInteractions.sh \
         testGravityDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
         testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
-        testCbrt testCosmologyAccuracy testRandomCone testOutputList testFormat.sh \
+        testCbrt testCosmologyAccuracy testRandomCone testOutputList testLustreStore testFormat.sh \
         test27cellsStars.sh test27cellsStarsPerturbed.sh testHydroMPIrules \
         testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
         testNeutrinoFermiDirac \
@@ -51,7 +51,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
          testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone \
          testRiemannHLLC testDump testCSDS \
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
-		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testOutputList \
+		 testUtilities testSelectOutput testCbrt testCosmologyAccuracy testOutputList testLustreStore \
 		 test27cellsStars test27cellsStars_subset testCooling testComovingCooling testFeedback \
 		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testMeshGravityRebuildCheck \
 		 testNeutrinoCosmology \
@@ -90,6 +90,8 @@ testCompression_SOURCES = testCompression.c
 testCosmologyAccuracy_SOURCES = testCosmologyAccuracy.c
 
 testOutputList_SOURCES = testOutputList.c
+
+testLustreStore_SOURCES = testLustreStore.c
 
 testDistance_SOURCES = testDistance.c
 
@@ -198,6 +200,13 @@ testCustomMPI_CFLAGS = $(AM_CFLAGS) -DWITH_MPI
 # The MPI library pulls in the same extra dependencies as the swift_mpi binary
 testCustomMPI_LDFLAGS = ../src/.libs/libswiftsim_mpi.a $(COMMON_LIBS) $(PARMETIS_LIBS) $(METIS_LIBS) $(FFTW_MPI_LIBS) $(VELOCIRAPTOR_MPI_LIBS) $(MPI_THREAD_LIBS)
 EXTRA_testCustomMPI_DEPENDENCIES = ../src/.libs/libswiftsim_mpi.a
+
+TESTS += testLustreChecks.sh
+check_PROGRAMS += testLustreChecks
+testLustreChecks_SOURCES = testLustreChecks.c
+testLustreChecks_CFLAGS = $(AM_CFLAGS) -DWITH_MPI
+testLustreChecks_LDFLAGS = ../src/.libs/libswiftsim_mpi.a $(COMMON_LIBS) $(PARMETIS_LIBS) $(METIS_LIBS) $(FFTW_MPI_LIBS) $(VELOCIRAPTOR_MPI_LIBS) $(MPI_THREAD_LIBS)
+EXTRA_testLustreChecks_DEPENDENCIES = ../src/.libs/libswiftsim_mpi.a
 endif
 
 # Files necessary for distribution
@@ -213,5 +222,5 @@ EXTRA_DIST = testReading.sh makeInput.py testActivePair.sh \
              output_list_scale_factor.txt testEOS_plot.sh \
              test27cellsStars.sh test27cellsStarsPerturbed.sh star_tolerance_27_normal.dat \
              star_tolerance_27_perturbed.dat star_tolerance_27_perturbed_h.dat star_tolerance_27_perturbed_h2.dat \
-             testNeutrinoCosmology.dat testNeutrinoCosmology.sh testCustomMPI.sh \
+             testNeutrinoCosmology.dat testNeutrinoCosmology.sh testCustomMPI.sh testLustreChecks.sh \
              testNeighbourRecursion.sh makeNeighbourRecursionIC.py neighbourRecursion.yml

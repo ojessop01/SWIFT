@@ -1043,12 +1043,14 @@ void write_output_distributed(struct engine *e,
 
       /* Finished with this. */
       swift_ost_store_free(&ost_infos);
-    } else if (e->nodeID == 0) {
-      swift_ost_store_free(&ost_infos);
+    } else {
+      if (e->nodeID == 0) {
+        swift_ost_store_free(&ost_infos);
+        message("Disabling further lustre OST checks");
+      }
 
-      /* Don't try this again until next launch. */
+      /* Don't try this again until next launch (on any of the ranks). */
       e->snapshot_lustre_OST_checks = 0;
-      message("Disabling further lustre OST checks");
     }
   }
 
