@@ -34,6 +34,9 @@
 #include "parser.h"
 #include "part.h"
 #include "physical_constants.h"
+#if defined(GIZMO_MFV_SPH) || defined(GIZMO_MFM_SPH)
+#include "rt.h"
+#endif
 #include "space.h"
 #include "timestep_sync_part.h"
 #include "units.h"
@@ -67,6 +70,10 @@ struct forcing_terms {
 
   /* How long the jet should be on */
   float jet_duration;
+
+  /* Maximum gas particle ID in the simulation (used to assign unique IDs
+   * to launched jet particles) */
+  long long max_particle_id;
 };
 
 /**
@@ -93,11 +100,13 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
 
   /* Only kick particles if they haven't yet been kicked, and if it is time to
      kick them; define max_id of particle that should be kicked up to now */
-  const float max_id =
+  const double mass = hydro_get_mass(p);
+  const double max_id =
       (terms->jet_power * time) /
-      (0.5 * p->mass * terms->jet_velocity * terms->jet_velocity);
+      (0.5 * mass * terms->jet_velocity * terms->jet_velocity);
 
-  if ((p->id <= terms->boundary_particle_max_id) && (p->id > max_id)) {
+  if ((p->id <= terms->boundary_particle_max_id) &&
+      ((p->id > max_id) || (time > terms->jet_duration))) {
     /* Reset the hydro accelerations of boundary particles. */
     p->a_hydro[0] = 0.0f;
     p->a_hydro[1] = 0.0f;
@@ -106,9 +115,9 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
 #if defined(GIZMO_MFV_SPH) || defined(GIZMO_MFM_SPH)
 
     /* Some values need to be reset in the Gizmo case. */
-    hydro_prepare_force(p, &c->hydro.xparts[k], cosmo, e->hydro_properties,
-                        e->pressure_floor_props,
-                        /*dt_alpha=*/0, /*dt_therm=*/0);
+    hydro_prepare_force(p, xp, s->e->cosmology, s->e->hydro_properties,
+                        s->e->pressure_floor_props,
+                        /*dt_alpha=*/0.f, /*dt_therm=*/0.f);
     rt_prepare_force(p);
 #endif
 
@@ -130,9 +139,12 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
         sqrt(delta_x * delta_x + delta_y * delta_y + delta_z * delta_z);
 
     /* Assign velocity to be given. We do a kick radially from the origin */
-    const double vel_kick_vec[3] = {terms->jet_velocity * delta_x / R,
-                                    terms->jet_velocity * delta_y / R,
-                                    terms->jet_velocity * delta_z / R};
+    double vel_kick_vec[3] = {0.0, 0.0, 0.0};
+    if (R > 0.0) {
+      vel_kick_vec[0] = terms->jet_velocity * delta_x / R;
+      vel_kick_vec[1] = terms->jet_velocity * delta_y / R;
+      vel_kick_vec[2] = terms->jet_velocity * delta_z / R;
+    }
 
     p->v[0] = vel_kick_vec[0];
     p->v[1] = vel_kick_vec[1];
@@ -152,7 +164,7 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
     timestep_sync_part(p);
 
     /* Increase the particle's id so it's no longer ever kicked */
-    p->id += terms->boundary_particle_max_id;
+    p->id += terms->max_particle_id;
   }
 }
 
@@ -350,6 +362,26 @@ static INLINE void forcing_terms_init(struct swift_params *parameter_file,
       parser_get_param_float(parameter_file, "BoundaryParticles:jet_velocity");
   terms->jet_duration =
       parser_get_param_float(parameter_file, "BoundaryParticles:jet_duration");
+
+  /* Find the maximum gas particle ID so launched particles receive unique IDs */
+  long long local_max_id = terms->boundary_particle_max_id;
+  for (size_t i = 0; i < s->nr_parts; i++) {
+    if (s->parts[i].id > local_max_id) local_max_id = s->parts[i].id;
+  }
+#ifdef WITH_MPI
+  int mpi_initialized = 0;
+  MPI_Initialized(&mpi_initialized);
+  if (mpi_initialized) {
+    long long global_max_id = local_max_id;
+    MPI_Allreduce(&local_max_id, &global_max_id, 1, MPI_LONG_LONG, MPI_MAX,
+                  MPI_COMM_WORLD);
+    terms->max_particle_id = global_max_id;
+  } else {
+    terms->max_particle_id = local_max_id;
+  }
+#else
+  terms->max_particle_id = local_max_id;
+#endif
 }
 
 /**

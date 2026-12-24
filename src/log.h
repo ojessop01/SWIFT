@@ -40,16 +40,20 @@
  */
 __attribute__((always_inline, const)) INLINE static float optimized_logf(
     float val) {
+  /* Handle non-positive inputs explicitly before bit manipulation. */
+  if (val <= 0.f) {
+    return (val == 0.f) ? -INFINITY : NAN;
+  }
   union {
-    int32_t i;
+    uint32_t i;
     float f;
   } e;
   e.f = val;
 
   /* Isolate the exponent */
-  float log_2 = (float)(((e.i >> 23) & 255) - 128);
-  e.i &= ~(255 << 23);
-  e.i += 127 << 23;
+  float log_2 = (float)((int32_t)((e.i >> 23) & 255u) - 128);
+  e.i &= ~(255u << 23);
+  e.i += 127u << 23;
   /* Approximation based on https://stackoverflow.com/a/28730362 comment */
   log_2 += ((-0.34484843f) * e.f + 2.02466578f) * e.f - 0.67487759f;
   /* Return the natural log */

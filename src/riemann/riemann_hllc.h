@@ -86,9 +86,12 @@ __attribute__((always_inline)) INLINE static void riemann_solve_for_flux(
   }
   const float SLmuL = -aL * qL;
   const float SRmuR = aR * qR;
+  const float Sstar_denom = WL[0] * SLmuL - WR[0] * SRmuR;
   const float Sstar =
-      (WR[4] - WL[4] + WL[0] * uL * SLmuL - WR[0] * uR * SRmuR) /
-      (WL[0] * SLmuL - WR[0] * SRmuR);
+      (Sstar_denom != 0.0f)
+          ? (WR[4] - WL[4] + WL[0] * uL * SLmuL - WR[0] * uR * SRmuR) /
+                Sstar_denom
+          : (WL[0] * uL + WR[0] * uR) / rhobar;
 
   /* STEP 3: HLLC flux in a frame moving with the interface velocity */
   if (Sstar >= 0.0f) {
@@ -119,8 +122,8 @@ __attribute__((always_inline)) INLINE static void riemann_solve_for_flux(
       totflux[1] += rhoLSLstarfac * WL[1] + rhoLSLSstarmuL * n[0];
       totflux[2] += rhoLSLstarfac * WL[2] + rhoLSLSstarmuL * n[1];
       totflux[3] += rhoLSLstarfac * WL[3] + rhoLSLSstarmuL * n[2];
-      totflux[4] += rhoLSLstarfac * eL +
-                    rhoLSLSstarmuL * (Sstar + WL[4] / (WL[0] * SLmuL));
+      const float pL_term = (SLmuL != 0.0f) ? WL[4] / (WL[0] * SLmuL) : 0.0f;
+      totflux[4] += rhoLSLstarfac * eL + rhoLSLSstarmuL * (Sstar + pL_term);
     }
   } else {
     const float rhoRuR = WR[0] * uR;
@@ -148,8 +151,8 @@ __attribute__((always_inline)) INLINE static void riemann_solve_for_flux(
       totflux[1] += rhoRSRstarfac * WR[1] + rhoRSRSstarmuR * n[0];
       totflux[2] += rhoRSRstarfac * WR[2] + rhoRSRSstarmuR * n[1];
       totflux[3] += rhoRSRstarfac * WR[3] + rhoRSRSstarmuR * n[2];
-      totflux[4] += rhoRSRstarfac * eR +
-                    rhoRSRSstarmuR * (Sstar + WR[4] / (WR[0] * SRmuR));
+      const float pR_term = (SRmuR != 0.0f) ? WR[4] / (WR[0] * SRmuR) : 0.0f;
+      totflux[4] += rhoRSRstarfac * eR + rhoRSRSstarmuR * (Sstar + pR_term);
     }
   }
 
@@ -181,8 +184,8 @@ riemann_solve_for_middle_state_flux(const float *WL, const float *WR,
   riemann_check_input(WL, WR, n, vij);
 #endif
 
-  /* Handle pure vacuum */
-  if (!WL[0] && !WR[0]) {
+  /* Handle vacuum states before dividing by density */
+  if (WL[0] == 0.0f || WR[0] == 0.0f) {
     totflux[0] = 0.0f;
     totflux[1] = 0.0f;
     totflux[2] = 0.0f;
@@ -228,16 +231,24 @@ riemann_solve_for_middle_state_flux(const float *WL, const float *WR,
   }
   const float SLmuL = -aL * qL;
   const float SRmuR = aR * qR;
+  const float Sstar_denom = WL[0] * SLmuL - WR[0] * SRmuR;
   const float Sstar =
-      (WR[4] - WL[4] + WL[0] * uL * SLmuL - WR[0] * uR * SRmuR) /
-      (WL[0] * SLmuL - WR[0] * SRmuR);
+      (Sstar_denom != 0.0f)
+          ? (WR[4] - WL[4] + WL[0] * uL * SLmuL - WR[0] * uR * SRmuR) /
+                Sstar_denom
+          : (WL[0] * uL + WR[0] * uR) / rhobar;
+
+  /* Consistent HLLC star-region pressure (Toro Eq. 10.42) */
+  const float pHLLC = max(
+      0.0f, 0.5f * (WL[4] + WL[0] * SLmuL * (Sstar - uL) + WR[4] +
+                    WR[0] * SRmuR * (Sstar - uR)));
 
   totflux[0] = 0.0f;
-  totflux[1] = pstar * n[0];
-  totflux[2] = pstar * n[1];
-  totflux[3] = pstar * n[2];
+  totflux[1] = pHLLC * n[0];
+  totflux[2] = pHLLC * n[1];
+  totflux[3] = pHLLC * n[2];
   const float vface = vij[0] * n[0] + vij[1] * n[1] + vij[2] * n[2];
-  totflux[4] = pstar * (Sstar + vface);
+  totflux[4] = pHLLC * (Sstar + vface);
 
 #ifdef SWIFT_DEBUG_CHECKS
   riemann_check_output(WL, WR, n, vij, totflux);

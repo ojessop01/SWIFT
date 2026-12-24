@@ -26,6 +26,7 @@
 #include <float.h>
 
 /* Local includes. */
+#include "engine.h"
 #include "error.h"
 #include "hydro.h"
 #include "parser.h"
@@ -87,8 +88,22 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
 
   /* Effective viscosity from artificial viscosity, as in eq. 100 from
    * arXiv:1012.1885 */
-  const float nu = terms->nu * p->viscosity.alpha * c_s * p->h /
-                   (2.f * (hydro_dimension + 2.f));
+#if defined(SPHENIX_SPH) || defined(ANARCHY_PU_SPH) || defined(PHANTOM_SPH) || \
+    defined(GASOLINE_SPH)
+  const float alpha = p->viscosity.alpha;
+#elif defined(HOPKINS_PU_SPH_MONAGHAN)
+  const float alpha = p->alpha;
+#elif defined(FUSE_SPH)
+  const float alpha = p->alpha_visc;
+#elif defined(MINIMAL_SPH) || defined(GADGET2_SPH) || \
+    defined(HOPKINS_PE_SPH) || defined(HOPKINS_PU_SPH) || \
+    defined(PLANETARY_SPH) || defined(REMIX_SPH)
+  const float alpha = s->e->hydro_properties->viscosity.alpha;
+#else
+  const float alpha = 1.f;
+#endif
+  const float nu =
+      terms->nu * alpha * c_s * p->h / (2.f * (hydro_dimension + 2.f));
 
   const float Vz_factor = terms->Vz_factor;
   const double k0 = (2. * M_PI / L) * terms->kv;
@@ -118,32 +133,32 @@ __attribute__((always_inline)) INLINE static void forcing_hydro_terms_apply(
     case Roberts_flow_1:
       /* Eq. 5.1 of Roberts, Feb. 3, 1972, Vol. 271, No. 1216 (Feb. 3, 1972),
        * pp. 411-454.*/
-      v_Rob[0] = u0 * sin(k0 * p->x[0]);
-      v_Rob[1] = u0 * sin(k0 * p->x[1]);
+      v_Rob[0] = u0 * sin(k0 * p->x[1]);
+      v_Rob[1] = u0 * sin(k0 * p->x[0]);
       v_Rob[2] = u0 * (cos(k0 * p->x[0]) - cos(k0 * p->x[1]));
       break;
 
     case Roberts_flow_2:
       /* Eq. 6.1 of Roberts, Feb. 3, 1972, Vol. 271, No. 1216 (Feb. 3, 1972),
        * pp. 411-454.*/
-      v_Rob[0] = u0 * sin(k0 * p->x[0]);
-      v_Rob[1] = u0 * sin(k0 * p->x[1]);
+      v_Rob[0] = u0 * sin(k0 * p->x[1]);
+      v_Rob[1] = u0 * sin(k0 * p->x[0]);
       v_Rob[2] = u0 * (cos(k0 * p->x[0]) + cos(k0 * p->x[1]));
       break;
 
     case Roberts_flow_3:
       /* Eq. 6.2 of Roberts, Feb. 3, 1972, Vol. 271, No. 1216 (Feb. 3, 1972),
        * pp. 411-454.*/
-      v_Rob[0] = u0 * sin(k0 * p->x[0]);
-      v_Rob[1] = u0 * sin(k0 * p->x[1]);
+      v_Rob[0] = u0 * sin(k0 * p->x[1]);
+      v_Rob[1] = u0 * sin(k0 * p->x[0]);
       v_Rob[2] = u0 * 2 * cos(k0 * p->x[0]) * cos(k0 * p->x[1]);
       break;
 
     case Roberts_flow_4:
       /* Eq. 6.3 of Roberts, Feb. 3, 1972, Vol. 271, No. 1216 (Feb. 3, 1972),
        * pp. 411-454.*/
-      v_Rob[0] = u0 * sin(k0 * p->x[0]);
-      v_Rob[1] = u0 * sin(k0 * p->x[1]);
+      v_Rob[0] = u0 * sin(k0 * p->x[1]);
+      v_Rob[1] = u0 * sin(k0 * p->x[0]);
       v_Rob[2] = u0 * sin(k0 * (p->x[0] + p->x[1]));
       break;
 
@@ -286,9 +301,10 @@ static INLINE void forcing_terms_init(struct swift_params *parameter_file,
                                       "RobertsFlowAccelerationForcing:nu");
   terms->Vz_factor = parser_get_opt_param_float(
       parameter_file, "RobertsFlowAccelerationForcing:Vz_factor", 1.f);
-  terms->Flow_kind =
-      parser_get_param_int(parameter_file, "RobertsFlowForcing:Flow_kind");
-  terms->kv = parser_get_param_double(parameter_file, "RobertsFlowForcing:kv");
+  terms->Flow_kind = parser_get_param_int(
+      parameter_file, "RobertsFlowAccelerationForcing:Flow_kind");
+  terms->kv = parser_get_param_double(parameter_file,
+                                      "RobertsFlowAccelerationForcing:kv");
 
   if (terms->Flow_kind > 4 || terms->Flow_kind < 0)
     error(

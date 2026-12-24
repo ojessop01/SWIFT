@@ -170,6 +170,9 @@ enum eos_planetary_material_id {
       eos_planetary_type_ANEOS * eos_planetary_type_factor + 2,
 };
 
+/* Maximum number of custom Tillotson and custom SESAME-like tables */
+#define EOS_PLANETARY_MAX_CUSTOM 10
+
 /* Base material ID for custom Tillotson EoS */
 #define eos_planetary_Til_custom_base_id \
   (eos_planetary_type_Til * eos_planetary_type_factor + 90)
@@ -186,12 +189,12 @@ enum eos_planetary_material_id {
 struct eos_parameters {
   struct idg_params idg_def;
   struct Til_params Til_iron, Til_granite, Til_water, Til_basalt, Til_ice,
-      Til_custom[10];
+      Til_custom[EOS_PLANETARY_MAX_CUSTOM];
   struct HM80_params HM80_HHe, HM80_ice, HM80_rock;
   struct SESAME_params SESAME_iron, SESAME_basalt, SESAME_water, SS08_water,
       AQUA, CMS19_H, CMS19_He, CD21_HHe;
   struct SESAME_params ANEOS_forsterite, ANEOS_iron, ANEOS_Fe85Si15;
-  struct SESAME_params custom[10];
+  struct SESAME_params custom[EOS_PLANETARY_MAX_CUSTOM];
 };
 
 /**
@@ -387,6 +390,8 @@ gas_internal_energy_from_entropy(float density, float entropy,
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_internal_energy_from_entropy(density, entropy,
                                                  &eos.custom[i_custom]);
       break;
@@ -560,6 +565,8 @@ __attribute__((always_inline)) INLINE static float gas_pressure_from_entropy(
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_pressure_from_entropy(density, entropy,
                                           &eos.custom[i_custom]);
       break;
@@ -728,6 +735,8 @@ __attribute__((always_inline)) INLINE static float gas_entropy_from_pressure(
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_entropy_from_pressure(density, P, &eos.custom[i_custom]);
       break;
     }
@@ -903,6 +912,8 @@ __attribute__((always_inline)) INLINE static float gas_soundspeed_from_entropy(
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_soundspeed_from_entropy(density, entropy,
                                             &eos.custom[i_custom]);
       break;
@@ -1076,6 +1087,8 @@ gas_entropy_from_internal_energy(float density, float u,
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_entropy_from_internal_energy(density, u,
                                                  &eos.custom[i_custom]);
       break;
@@ -1361,6 +1374,8 @@ gas_pressure_from_internal_energy(float density, float u,
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
 #ifdef SWIFT_DEBUG_CHECKS
       if (eos.custom[i_custom].mat_id != mat_id)
         error("EoS not enabled. Please set EoS:planetary_use_custom_%d: 1",
@@ -1549,6 +1564,8 @@ gas_internal_energy_from_pressure(float density, float P,
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_internal_energy_from_pressure(density, P,
                                                   &eos.custom[i_custom]);
       break;
@@ -1732,6 +1749,8 @@ gas_soundspeed_from_internal_energy(float density, float u,
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_soundspeed_from_internal_energy(density, u,
                                                     &eos.custom[i_custom]);
       break;
@@ -1901,6 +1920,8 @@ __attribute__((always_inline)) INLINE static float gas_soundspeed_from_pressure(
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_soundspeed_from_pressure(density, P, &eos.custom[i_custom]);
       break;
     }
@@ -2089,6 +2110,8 @@ gas_temperature_from_internal_energy(float density, float u,
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_temperature_from_internal_energy(density, u,
                                                      &eos.custom[i_custom]);
       break;
@@ -2277,6 +2300,8 @@ gas_density_from_pressure_and_temperature(
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_density_from_pressure_and_temperature(
           P, T, &eos.custom[i_custom]);
       break;
@@ -2470,6 +2495,8 @@ gas_density_from_pressure_and_internal_energy(
     case eos_planetary_type_custom: {
       const int i_custom =
           mat_id - eos_planetary_type_custom * eos_planetary_type_factor;
+      if (i_custom < 0 || i_custom >= EOS_PLANETARY_MAX_CUSTOM)
+        error("Invalid custom material ID! mat_id = %d", mat_id);
       return SESAME_density_from_pressure_and_internal_energy(
           P, u, rho_ref, rho_sph, &eos.custom[i_custom]);
       break;
@@ -2526,7 +2553,7 @@ __attribute__((always_inline)) INLINE static void eos_init(
   }
 
   // Custom user-provided Tillotson
-  for (int i_custom = 0; i_custom <= 9; i_custom++) {
+  for (int i_custom = 0; i_custom < EOS_PLANETARY_MAX_CUSTOM; i_custom++) {
     char param_name[PARSER_MAX_LINE_SIZE];
     sprintf(param_name, "EoS:planetary_use_Til_custom_%d", i_custom);
     if (parser_get_opt_param_int(params, param_name, 0)) {
@@ -2679,7 +2706,7 @@ __attribute__((always_inline)) INLINE static void eos_init(
   }
 
   // Custom generic tables -- using SESAME-style tables
-  for (int i_custom = 0; i_custom <= 9; i_custom++) {
+  for (int i_custom = 0; i_custom < EOS_PLANETARY_MAX_CUSTOM; i_custom++) {
     char param_name[PARSER_MAX_LINE_SIZE];
     sprintf(param_name, "EoS:planetary_use_custom_%d", i_custom);
     if (parser_get_opt_param_int(params, param_name, 0)) {

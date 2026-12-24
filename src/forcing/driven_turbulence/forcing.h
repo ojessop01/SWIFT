@@ -264,7 +264,7 @@ static INLINE void forcing_terms_init_random_sequence(
   for (int i = 0; i < 6 * terms->num_modes; i++) {
 
     /* Random normally-distributed number */
-    const double r0 = gsl_rng_uniform(terms->rng);
+    const double r0 = gsl_rng_uniform_pos(terms->rng);
     const double r1 = gsl_rng_uniform(terms->rng);
     const double n = sqrt(2. * log(1. / r0)) * cos(2. * M_PI * r1);
 
@@ -282,7 +282,7 @@ static INLINE void forcing_terms_update_random_sequence(
   for (int i = 0; i < 6 * terms->num_modes; i++) {
 
     /* Random normally-distributed number */
-    const double r0 = gsl_rng_uniform(terms->rng);
+    const double r0 = gsl_rng_uniform_pos(terms->rng);
     const double r1 = gsl_rng_uniform(terms->rng);
     const double n = sqrt(2. * log(1. / r0)) * cos(2. * M_PI * r1);
 
@@ -393,6 +393,12 @@ static INLINE void forcing_terms_init(struct swift_params *params,
 
   terms->k_min = parser_get_param_double(params, "TurbulenceDriving:k_min");
   terms->k_max = parser_get_param_double(params, "TurbulenceDriving:k_max");
+  if (terms->k_min <= 0.)
+    error("TurbulenceDriving:k_min must be strictly positive (got %e)",
+          terms->k_min);
+  if (terms->k_max < terms->k_min)
+    error("TurbulenceDriving:k_max (%e) must be >= k_min (%e)", terms->k_max,
+          terms->k_min);
   terms->shape = parser_get_param_int(params, "TurbulenceDriving:shape");
   if (terms->shape < constant || terms->shape > quadratic)
     error("Invalid TurbulenceDriving:shape %d (must be 0-3)",
@@ -441,10 +447,14 @@ static INLINE void forcing_terms_init(struct swift_params *params,
   const int ikz_max = dim[2] * k_max / 2. / M_PI;
 #endif
 
+  /* Enumerate unique half-space wavevectors (excluding k = 0 and conjugate
+   * duplicates on coordinate axes/planes). */
   int num_modes = 0;
   for (int ikx = 0; ikx <= ikx_max; ikx++) {
-    for (int iky = 0; iky <= iky_max; iky++) {
-      for (int ikz = 0; ikz <= ikz_max; ikz++) {
+    const int iky_start = (ikx == 0) ? 0 : -iky_max;
+    for (int iky = iky_start; iky <= iky_max; iky++) {
+      const int ikz_start = (ikx == 0 && iky == 0) ? 1 : -ikz_max;
+      for (int ikz = ikz_start; ikz <= ikz_max; ikz++) {
 
         const double kx = 2. * M_PI * ikx / dim[0];
         const double ky = 2. * M_PI * iky / dim[1];
@@ -452,17 +462,14 @@ static INLINE void forcing_terms_init(struct swift_params *params,
         const double k = sqrt(kx * kx + ky * ky + kz * kz);
 
         if (k >= k_min && k <= k_max) {
-#if HYDRO_DIMENSION_1D
           num_modes += 1;
-#elif HYDRO_DIMENSION_2D
-          num_modes += 2;
-#else
-          num_modes += 4;
-#endif
         }
       }
     }
   }
+  if (num_modes == 0)
+    error("No turbulence driving modes found in [k_min, k_max] = [%e, %e]",
+          k_min, k_max);
 
   /* Allocate modes ----------------------------------------- */
 
@@ -498,8 +505,10 @@ static INLINE void forcing_terms_init(struct swift_params *params,
 
   num_modes = 0;
   for (int ikx = 0; ikx <= ikx_max; ikx++) {
-    for (int iky = 0; iky <= iky_max; iky++) {
-      for (int ikz = 0; ikz <= ikz_max; ikz++) {
+    const int iky_start = (ikx == 0) ? 0 : -iky_max;
+    for (int iky = iky_start; iky <= iky_max; iky++) {
+      const int ikz_start = (ikx == 0 && iky == 0) ? 1 : -ikz_max;
+      for (int ikz = ikz_start; ikz <= ikz_max; ikz++) {
 
         const double kx = 2. * M_PI * ikx / dim[0];
         const double ky = 2. * M_PI * iky / dim[1];
@@ -514,10 +523,14 @@ static INLINE void forcing_terms_init(struct swift_params *params,
               amplitude = 1.;
               break;
             case parabolic:
-              amplitude = 4.0 * (a_min - 1.0) /
-                              ((k_max - k_min) * (k_max - k_min)) *
-                              ((k - k_mid) * (k - k_mid)) +
-                          1.0;
+              if (k_max > k_min) {
+                amplitude = 4.0 * (a_min - 1.0) /
+                                ((k_max - k_min) * (k_max - k_min)) *
+                                ((k - k_mid) * (k - k_mid)) +
+                            1.0;
+              } else {
+                amplitude = 1.0;
+              }
               break;
             case kolmogorov:
               amplitude = pow(k_min / k, 5. / 3.);
@@ -534,26 +547,6 @@ static INLINE void forcing_terms_init(struct swift_params *params,
           terms->modes[3 * num_modes + 1] = ky;
           terms->modes[3 * num_modes + 2] = kz;
           num_modes++;
-#if defined(HYDRO_DIMENSION_2D) || defined(HYDRO_DIMENSION_3D)
-          terms->amplitudes[num_modes] = amplitude;
-          terms->modes[3 * num_modes + 0] = kx;
-          terms->modes[3 * num_modes + 1] = -ky;
-          terms->modes[3 * num_modes + 2] = kz;
-          num_modes++;
-#endif
-#if defined(HYDRO_DIMENSION_3D)
-          terms->amplitudes[num_modes] = amplitude;
-          terms->modes[3 * num_modes + 0] = kx;
-          terms->modes[3 * num_modes + 1] = ky;
-          terms->modes[3 * num_modes + 2] = -kz;
-          num_modes++;
-
-          terms->amplitudes[num_modes] = amplitude;
-          terms->modes[3 * num_modes + 0] = kx;
-          terms->modes[3 * num_modes + 1] = -ky;
-          terms->modes[3 * num_modes + 2] = -kz;
-          num_modes++;
-#endif
         }
       }
     }
