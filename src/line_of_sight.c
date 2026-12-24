@@ -76,8 +76,8 @@ static INLINE int does_los_intersect(const struct cell *c,
     dy = min(fabs(nearest(cy_min - los->Ypos, los->dim[los->yaxis])),
              fabs(nearest(cy_max - los->Ypos, los->dim[los->yaxis])));
   } else {
-    dx = fabs(cx_max - los->Xpos);
-    dy = fabs(cy_max - los->Ypos);
+    dx = min(fabs(cx_min - los->Xpos), fabs(cx_max - los->Xpos));
+    dy = min(fabs(cy_min - los->Ypos), fabs(cy_max - los->Ypos));
   }
 
   /* Is sightline directly within this top level cell? */
