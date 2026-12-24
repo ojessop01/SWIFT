@@ -98,6 +98,15 @@ INLINE static void adaptive_softening_init_part(struct part *p) {
 INLINE static void adaptive_softening_end_density(
     struct part *p, const struct gravity_props *props) {
 
+  /* If the softening is clamped to the floor or ceiling, d(epsilon)/d(rho) = 0
+   * and the Price & Monaghan (2007) correction term vanishes. */
+  const float new_softening = p->h * kernel_gamma;
+  if (new_softening >= props->max_adaptive_softening ||
+      new_softening <= props->min_adaptive_softening) {
+    p->adaptive_softening_data.zeta = 0.f;
+    return;
+  }
+
   /* Finish calculation of the adaptive softening prefactor (zeta)
    * Pre-factor in eq. 26 of Price & Monaghan 2007 */
   const float rho_inv = 1.f / p->rho;

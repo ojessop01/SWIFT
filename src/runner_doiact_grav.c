@@ -192,7 +192,10 @@ static INLINE void runner_dopair_grav_pp_full_no_cache(
     struct gpart *gpi = &gparts_i[i];
 
     /* Ignore inactive particles */
-    if (!gpart_is_active(gpi, e)) continue;
+    if (!gpart_is_active(gpi, e)) {
+      cache_i->active[i] = 0;
+      continue;
+    }
 
 #ifdef SWIFT_DEBUG_CHECKS
     /* Check that particles have been drifted to the current time */
@@ -225,14 +228,15 @@ static INLINE void runner_dopair_grav_pp_full_no_cache(
 
     /* Can we use the Mulipole here? */
     if (gcount_j > 1 && gravity_M2P_accept(grav_props, gpi, multi_j, r2_multi,
-                                           /*periodic=*/1)) {
+                                           /*periodic=*/0)) {
 
-      const float h_inv_i = 1.f / h_i;
+      const float h_eff = max(h_i, multi_j->m_pole.max_softening);
+      const float h_inv_eff = 1.f / h_eff;
 
       /* Interact! */
       float f_x, f_y, f_z, pot_ij;
-      runner_iact_grav_pm_full(dx_multi, dy_multi, dz_multi, r2_multi, h_i,
-                               h_inv_i, &multi_j->m_pole, &f_x, &f_y, &f_z,
+      runner_iact_grav_pm_full(dx_multi, dy_multi, dz_multi, r2_multi, h_eff,
+                               h_inv_eff, &multi_j->m_pole, &f_x, &f_y, &f_z,
                                &pot_ij);
 
       /* Store it back */
@@ -308,9 +312,12 @@ static INLINE void runner_dopair_grav_pp_full_no_cache(
                                    &pot_ij);
 
           /* Store it back */
-          a_x += f_ij * dx;
-          a_y += f_ij * dy;
-          a_z += f_ij * dz;
+          const float f_x = f_ij * dx;
+          const float f_y = f_ij * dy;
+          const float f_z = f_ij * dz;
+          a_x += f_x;
+          a_y += f_y;
+          a_z += f_z;
           pot += pot_ij;
 
 #ifdef SWIFT_DEBUG_CHECKS
@@ -321,9 +328,9 @@ static INLINE void runner_dopair_grav_pp_full_no_cache(
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
           /* Update the p2p interaction counter */
           accumulate_inc_ll(&gparts_i[i].num_interacted_p2p);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[0], a_x);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[1], a_y);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[2], a_z);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[0], f_x);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[1], f_y);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[2], f_z);
 #endif
         }
 
@@ -375,9 +382,12 @@ static INLINE void runner_dopair_grav_pp_full_no_cache(
                                    &pot_ij);
 
           /* Store it back */
-          a_x += f_ij * dx;
-          a_y += f_ij * dy;
-          a_z += f_ij * dz;
+          const float f_x = f_ij * dx;
+          const float f_y = f_ij * dy;
+          const float f_z = f_ij * dz;
+          a_x += f_x;
+          a_y += f_y;
+          a_z += f_z;
           pot += pot_ij;
 
 #ifdef SWIFT_DEBUG_CHECKS
@@ -388,9 +398,9 @@ static INLINE void runner_dopair_grav_pp_full_no_cache(
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
           /* Update the p2p interaction counter */
           accumulate_inc_ll(&gparts_i[i].num_interacted_p2p);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[0], a_x);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[1], a_y);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[2], a_z);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[0], f_x);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[1], f_y);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[2], f_z);
 #endif
         }
       }
@@ -463,7 +473,10 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
     struct gpart *gpi = &gparts_i[i];
 
     /* Ignore inactive particles */
-    if (!gpart_is_active(gpi, e)) continue;
+    if (!gpart_is_active(gpi, e)) {
+      cache_i->active[i] = 0;
+      continue;
+    }
 
 #ifdef SWIFT_DEBUG_CHECKS
     /* Check that particles have been drifted to the current time */
@@ -503,13 +516,14 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
     if (gcount_j > 1 && gravity_M2P_accept(grav_props, gpi, multi_j, r2_multi,
                                            /*periodic=*/1)) {
 
-      const float h_inv_i = 1.f / h_i;
+      const float h_eff = max(h_i, multi_j->m_pole.max_softening);
+      const float h_inv_eff = 1.f / h_eff;
 
       /* Interact! */
       float f_x, f_y, f_z, pot_ij;
-      runner_iact_grav_pm_truncated(dx_multi, dy_multi, dz_multi, r2_multi, h_i,
-                                    h_inv_i, r_s_inv, &multi_j->m_pole, &f_x,
-                                    &f_y, &f_z, &pot_ij);
+      runner_iact_grav_pm_truncated(dx_multi, dy_multi, dz_multi, r2_multi,
+                                    h_eff, h_inv_eff, r_s_inv, &multi_j->m_pole,
+                                    &f_x, &f_y, &f_z, &pot_ij);
 
       /* Store it back */
       a_x += f_x;
@@ -590,9 +604,12 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
                                         &f_ij, &pot_ij);
 
           /* Store it back */
-          a_x += f_ij * dx;
-          a_y += f_ij * dy;
-          a_z += f_ij * dz;
+          const float f_x = f_ij * dx;
+          const float f_y = f_ij * dy;
+          const float f_z = f_ij * dz;
+          a_x += f_x;
+          a_y += f_y;
+          a_z += f_z;
           pot += pot_ij;
 
 #ifdef SWIFT_DEBUG_CHECKS
@@ -603,9 +620,9 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
           /* Update the p2p interaction counter */
           accumulate_inc_ll(&gparts_i[i].num_interacted_p2p);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[0], a_x);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[1], a_y);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[2], a_z);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[0], f_x);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[1], f_y);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[2], f_z);
 #endif
         }
 
@@ -662,9 +679,12 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
                                         &f_ij, &pot_ij);
 
           /* Store it back */
-          a_x += f_ij * dx;
-          a_y += f_ij * dy;
-          a_z += f_ij * dz;
+          const float f_x = f_ij * dx;
+          const float f_y = f_ij * dy;
+          const float f_z = f_ij * dz;
+          a_x += f_x;
+          a_y += f_y;
+          a_z += f_z;
           pot += pot_ij;
 
 #ifdef SWIFT_DEBUG_CHECKS
@@ -675,9 +695,9 @@ static INLINE void runner_dopair_grav_pp_truncated_no_cache(
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
           /* Update the p2p interaction counter */
           accumulate_inc_ll(&gparts_i[i].num_interacted_p2p);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[0], a_x);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[1], a_y);
-          accumulate_add_f(&gparts_i[i].a_grav_p2p[2], a_z);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[0], f_x);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[1], f_y);
+          accumulate_add_f(&gparts_i[i].a_grav_p2p[2], f_z);
 #endif
         }
       }
@@ -795,11 +815,12 @@ static INLINE void runner_dopair_grav_pp_full(
       const float h_inv_3 = h_inv * h_inv * h_inv;
 
 #ifdef SWIFT_DEBUG_CHECKS
-      if (!foreign_j && gparts_j[pjd].time_bin == time_bin_not_created &&
-          mass_j != 0.f)
+      if (!foreign_j && pjd < gcount_j &&
+          gparts_j[pjd].time_bin == time_bin_not_created && mass_j != 0.f)
         error("Found a local extra gpart in the gravity interaction");
 
-      if (foreign_j && gparts_foreign_j[pjd].time_bin == time_bin_not_created &&
+      if (foreign_j && pjd < gcount_j &&
+          gparts_foreign_j[pjd].time_bin == time_bin_not_created &&
           mass_j != 0.f)
         error("Found a foreign gpart in the gravity interaction");
 
@@ -822,7 +843,7 @@ static INLINE void runner_dopair_grav_pp_full(
 
       if (foreign_j && pjd < gcount_j &&
           gparts_foreign_j[pjd].ti_drift != e->ti_current &&
-          !gpart_is_inhibited(&gparts_j[pjd], e))
+          !gpart_foreign_is_inhibited(&gparts_foreign_j[pjd], e))
         error("gpj not drifted to current time");
 
       /* Check that we are not updated an inhibited particle */
@@ -867,7 +888,11 @@ static INLINE void runner_dopair_grav_pp_full(
 
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
       /* Update the p2p interaction counter if it's not a padded gpart */
-      if (pjd < gcount_j && !gpart_is_inhibited(&gparts_j[pjd], e))
+      if (!foreign_j && pjd < gcount_j &&
+          !gpart_is_inhibited(&gparts_j[pjd], e))
+        accumulate_inc_ll(&gparts_i[pid].num_interacted_p2p);
+      if (foreign_j && pjd < gcount_j &&
+          !gpart_foreign_is_inhibited(&gparts_foreign_j[pjd], e))
         accumulate_inc_ll(&gparts_i[pid].num_interacted_p2p);
 #endif
     }
@@ -995,7 +1020,8 @@ static INLINE void runner_dopair_grav_pp_truncated(
           gparts_j[pjd].time_bin == time_bin_not_created && mass_j != 0.) {
         error("Found an extra gpart in the gravity interaction");
       }
-      if (foreign_j && gparts_foreign_j[pjd].time_bin == time_bin_not_created &&
+      if (foreign_j && pjd < gcount_j &&
+          gparts_foreign_j[pjd].time_bin == time_bin_not_created &&
           mass_j != 0.) {
         error("Found an extra foreign gpart in the gravity interaction");
       }
@@ -1060,7 +1086,11 @@ static INLINE void runner_dopair_grav_pp_truncated(
 
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
       /* Update the p2p interaction counter if it's not a padded gpart */
-      if (pjd < gcount_j && !gpart_is_inhibited(&gparts_j[pjd], e))
+      if (!foreign_j && pjd < gcount_j &&
+          !gpart_is_inhibited(&gparts_j[pjd], e))
+        accumulate_inc_ll(&gparts_i[pid].num_interacted_p2p);
+      if (foreign_j && pjd < gcount_j &&
+          !gpart_foreign_is_inhibited(&gparts_foreign_j[pjd], e))
         accumulate_inc_ll(&gparts_i[pid].num_interacted_p2p);
 #endif
     }

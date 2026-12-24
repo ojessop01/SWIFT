@@ -190,6 +190,12 @@ void bucket_sort_mesh_key_value_rho(const struct mesh_key_value_rho *array_in,
                                     struct mesh_key_value_rho *array_out,
                                     size_t *bucket_offsets) {
 
+  if (N <= 0) {
+    if (count > 0)
+      error("Invalid number of buckets N=%d with count=%zu.", N, count);
+    return;
+  }
+
   /* Create an array of bucket counts and one of offsets */
   size_t *bucket_counts = (size_t *)malloc(N * sizeof(size_t));
   memset(bucket_counts, 0, N * sizeof(size_t));
@@ -240,14 +246,15 @@ void bucket_sort_mesh_key_value_rho(const struct mesh_key_value_rho *array_in,
 
 #ifdef SWIFT_DEBUG_CHECKS
   /* Verify that things have indeed been sorted */
-  int last_mesh_x =
-      get_xcoord_from_padded_row_major_id(array_out_aligned[0].key, N);
-  ;
-  for (size_t i = 1; i < count; ++i) {
-    const size_t key = array_out_aligned[i].key;
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-    if (mesh_x < last_mesh_x) error("Unsorted array!");
-    last_mesh_x = mesh_x;
+  if (count > 0) {
+    int last_mesh_x =
+        get_xcoord_from_padded_row_major_id(array_out_aligned[0].key, N);
+    for (size_t i = 1; i < count; ++i) {
+      const size_t key = array_out_aligned[i].key;
+      const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
+      if (mesh_x < last_mesh_x) error("Unsorted array!");
+      last_mesh_x = mesh_x;
+    }
   }
 #endif
 
@@ -279,6 +286,12 @@ void bucket_sort_mesh_key_value_pot(const struct mesh_key_value_pot *array_in,
                                     struct threadpool *tp,
                                     struct mesh_key_value_pot *array_out,
                                     size_t *bucket_offsets) {
+
+  if (N <= 0) {
+    if (count > 0)
+      error("Invalid number of buckets N=%d with count=%zu.", N, count);
+    return;
+  }
 
   /* Create an array of bucket counts and one of offsets */
   size_t *bucket_counts = (size_t *)malloc(N * sizeof(size_t));
@@ -330,14 +343,16 @@ void bucket_sort_mesh_key_value_pot(const struct mesh_key_value_pot *array_in,
 
 #ifdef SWIFT_DEBUG_CHECKS
   /* Verify that things have indeed been sorted */
-  int last_mesh_x =
-      get_xcoord_from_padded_row_major_id(array_out_aligned[0].key, N);
+  if (count > 0) {
+    int last_mesh_x =
+        get_xcoord_from_padded_row_major_id(array_out_aligned[0].key, N);
 
-  for (size_t i = 1; i < count; ++i) {
-    const size_t key = array_out_aligned[i].key;
-    const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
-    if (mesh_x < last_mesh_x) error("Unsorted array!");
-    last_mesh_x = mesh_x;
+    for (size_t i = 1; i < count; ++i) {
+      const size_t key = array_out_aligned[i].key;
+      const int mesh_x = get_xcoord_from_padded_row_major_id(key, N);
+      if (mesh_x < last_mesh_x) error("Unsorted array!");
+      last_mesh_x = mesh_x;
+    }
   }
 #endif
 
@@ -365,6 +380,12 @@ void bucket_sort_mesh_key_value_pot(const struct mesh_key_value_pot *array_in,
 void bucket_sort_mesh_key_value_pot_index(
     const struct mesh_key_value_pot *array_in, const size_t count, const int N,
     struct threadpool *tp, struct mesh_key_value_pot *array_out) {
+
+  if (N <= 0) {
+    if (count > 0)
+      error("Invalid number of buckets N=%d with count=%zu.", N, count);
+    return;
+  }
 
   /* Create an array of bucket counts and one of offsets */
   size_t *bucket_counts = (size_t *)malloc(N * sizeof(size_t));

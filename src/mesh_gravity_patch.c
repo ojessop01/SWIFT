@@ -72,12 +72,14 @@ void pm_mesh_patch_init(struct pm_mesh_patch *patch, const struct cell *cell,
     pos_min[i] = patch->wrap_max[i];
     pos_max[i] = patch->wrap_min[i];
   }
+  int count = 0;
   for (int ipart = 0; ipart < gcount; ipart++) {
 
     const struct gpart *gp = &gparts[ipart];
 
     if (gp->time_bin == time_bin_inhibited) continue;
 
+    count++;
     for (int i = 0; i < 3; i++) {
       const double pos_wrap = box_wrap(gp->x[i], wrap_min[i], wrap_max[i]);
       if (pos_wrap < pos_min[i]) pos_min[i] = pos_wrap;
@@ -85,8 +87,19 @@ void pm_mesh_patch_init(struct pm_mesh_patch *patch, const struct cell *cell,
     }
   }
 
+  /* If all particles in the cell are inhibited, leave the patch empty */
+  if (count == 0) {
+    for (int i = 0; i < 3; i++) {
+      patch->mesh_min[i] = 0;
+      patch->mesh_max[i] = 0;
+      patch->mesh_size[i] = 0;
+    }
+    patch->mesh = NULL;
+    return;
+  }
+
   /* Determine the integer size and coordinates of the mesh */
-  int num_cells = 1;
+  size_t num_cells = 1;
   for (int i = 0; i < 3; i++) {
     patch->mesh_min[i] = floor(pos_min[i] * fac) - boundary_size;
     /* CIC interpolation requires one extra element in the positive direction */
@@ -110,6 +123,8 @@ void pm_mesh_patch_init(struct pm_mesh_patch *patch, const struct cell *cell,
  */
 void pm_add_patch_to_global_mesh(double *const global_mesh,
                                  const struct pm_mesh_patch *patch) {
+
+  if (patch->mesh == NULL) return;
 
   const int N = patch->N;
   const int size_i = patch->mesh_size[0];
@@ -147,11 +162,13 @@ void pm_add_patch_to_global_mesh(double *const global_mesh,
  */
 void pm_mesh_patch_zero(struct pm_mesh_patch *patch) {
 
+  if (patch->mesh == NULL) return;
+
   /* Remind the compiler that the arrays are nicely aligned */
   swift_declare_aligned_ptr(double, mesh, patch->mesh, SWIFT_CACHE_ALIGNMENT);
 
-  const int num =
-      patch->mesh_size[0] * patch->mesh_size[1] * patch->mesh_size[2];
+  const size_t num = (size_t)patch->mesh_size[0] * (size_t)patch->mesh_size[1] *
+                     (size_t)patch->mesh_size[2];
   memset(mesh, 0, num * sizeof(double));
 }
 

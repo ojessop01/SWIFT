@@ -481,6 +481,7 @@ void gravity_exact_force_compute_mapper(void *map_data, int nr_gparts,
   const struct part *parts = s->parts;
   const struct spart *sparts = s->sparts;
   const struct bpart *bparts = s->bparts;
+  const struct sink *sinks = s->sinks;
   const struct engine *e = data->e;
   const int periodic = s->periodic;
   const double dim[3] = {s->dim[0], s->dim[1], s->dim[2]};
@@ -503,6 +504,8 @@ void gravity_exact_force_compute_mapper(void *map_data, int nr_gparts,
       id = sparts[-gpi->id_or_neg_offset].id;
     else if (gpi->type == swift_type_black_hole)
       id = bparts[-gpi->id_or_neg_offset].id;
+    else if (gpi->type == swift_type_sink)
+      id = sinks[-gpi->id_or_neg_offset].id;
     else
       id = gpi->id_or_neg_offset;
 
@@ -520,7 +523,7 @@ void gravity_exact_force_compute_mapper(void *map_data, int nr_gparts,
       double pot = 0.;
 
       /* Interact it with all other particles in the space.*/
-      for (int j = 0; j < (int)s->nr_gparts; ++j) {
+      for (size_t j = 0; j < s->nr_gparts; ++j) {
 
         const struct gpart *gpj = &s->gparts[j];
 
@@ -552,28 +555,43 @@ void gravity_exact_force_compute_mapper(void *map_data, int nr_gparts,
         }
 
         const double r2 = dx * dx + dy * dy + dz * dz;
-        const double r_inv = 1. / sqrt(r2);
-        const double r = r2 * r_inv;
         const double mj = gpj->mass;
         double f, phi;
+        double r = 0.;
 
-        if (r >= h) {
+        if (r2 == 0.) {
 
-          /* Get Newtonian gravity */
-          f = mj * r_inv * r_inv * r_inv;
-          phi = -mj * r_inv;
+          double Wf, Wp;
+          kernel_grav_eval_force_double(0., &Wf);
+          kernel_grav_eval_pot_double(0., &Wp);
+
+          /* Get softened gravity at zero separation */
+          f = mj * h_inv3 * Wf;
+          phi = mj * h_inv * Wp;
 
         } else {
 
-          const double ui = r * h_inv;
-          double Wf, Wp;
+          const double r_inv = 1. / sqrt(r2);
+          r = r2 * r_inv;
 
-          kernel_grav_eval_force_double(ui, &Wf);
-          kernel_grav_eval_pot_double(ui, &Wp);
+          if (r >= h) {
 
-          /* Get softened gravity */
-          f = mj * h_inv3 * Wf;
-          phi = mj * h_inv * Wp;
+            /* Get Newtonian gravity */
+            f = mj * r_inv * r_inv * r_inv;
+            phi = -mj * r_inv;
+
+          } else {
+
+            const double ui = r * h_inv;
+            double Wf, Wp;
+
+            kernel_grav_eval_force_double(ui, &Wf);
+            kernel_grav_eval_pot_double(ui, &Wp);
+
+            /* Get softened gravity */
+            f = mj * h_inv3 * Wf;
+            phi = mj * h_inv * Wp;
+          }
         }
 
         a_grav[0] += f * dx;
@@ -708,6 +726,7 @@ void gravity_exact_force_check(struct space *s, const struct engine *e,
   const struct part *parts = s->parts;
   const struct spart *sparts = s->sparts;
   const struct bpart *bparts = s->bparts;
+  const struct sink *sinks = s->sinks;
 
   /* File name */
   char file_name_swift[100];
@@ -750,6 +769,8 @@ void gravity_exact_force_check(struct space *s, const struct engine *e,
       id = sparts[-gpi->id_or_neg_offset].id;
     else if (gpi->type == swift_type_black_hole)
       id = bparts[-gpi->id_or_neg_offset].id;
+    else if (gpi->type == swift_type_sink)
+      id = sinks[-gpi->id_or_neg_offset].id;
     else
       id = gpi->id_or_neg_offset;
 
@@ -822,6 +843,8 @@ void gravity_exact_force_check(struct space *s, const struct engine *e,
         id = sparts[-gpi->id_or_neg_offset].id;
       else if (gpi->type == swift_type_black_hole)
         id = bparts[-gpi->id_or_neg_offset].id;
+      else if (gpi->type == swift_type_sink)
+        id = sinks[-gpi->id_or_neg_offset].id;
       else
         id = gpi->id_or_neg_offset;
 
