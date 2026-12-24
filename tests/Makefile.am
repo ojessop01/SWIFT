@@ -32,7 +32,7 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testActivePair.sh test27cells.sh test27cellsPerturbed.sh testExp \
         testParser.sh test125cells.sh test125cellsPerturbed.sh test125cellsInactive.sh testFFT \
         testAdiabaticIndex testRandom testRandomSpacing testRandomPoisson testErfc \
-        testThreadpool testDump testCSDS testInteractions.sh \
+        testThreadpool testRunnerQueues testDump testCSDS testInteractions.sh \
         testGravityDerivatives testPeriodicBC.sh testPeriodicBCPerturbed.sh \
         testPotentialSelf testPotentialPair testEOS testUtilities testSelectOutput.sh \
         testCbrt testCosmologyAccuracy testRandomCone testOutputList testFormat.sh \
@@ -47,7 +47,7 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
 		 testActivePair test27cells test27cells_subset test125cells testParser \
          testKernel testKernelAccuracy testFFT testInteractions testMaths \
          testRandom testExp \
-         testSymmetry testDistance testThreadpool testRandomSpacing testErfc \
+         testSymmetry testDistance testThreadpool testRunnerQueues testRandomSpacing testErfc \
          testAdiabaticIndex testRiemannExact testRiemannTRRS testRandomPoisson testRandomCone \
          testRiemannHLLC testDump testCSDS \
 		 testPeriodicBC testGravityDerivatives testPotentialSelf testPotentialPair testEOS \
@@ -153,6 +153,8 @@ testFuseConservation_SOURCES = testFuseConservation.c
 testFusePrepareForce_SOURCES = testFusePrepareForce.c
 
 testThreadpool_SOURCES = testThreadpool.c
+
+testRunnerQueues_SOURCES = testRunnerQueues.c
 
 testDump_SOURCES = testDump.c
 

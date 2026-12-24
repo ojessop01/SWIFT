@@ -167,6 +167,7 @@ tests/testRandomSpacing
 tests/testRandomPoisson
 tests/testRandomCone
 tests/testThreadpool
+tests/testRunnerQueues
 tests/testParser
 tests/testFeedback
 tests/parser_output.yml
