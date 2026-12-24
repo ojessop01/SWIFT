@@ -138,6 +138,7 @@ INLINE static void read_xray_header(struct xray_properties *xrays,
   int datestring;
 
   hid_t dataset = H5Dopen(tempfile_id, "Date_String", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset Date_String");
   herr_t status = H5Dread(dataset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL,
                           H5P_DEFAULT, &datestring);
   if (status < 0) error("error reading the date string");
@@ -154,6 +155,7 @@ INLINE static void read_xray_header(struct xray_properties *xrays,
     error("Failed to allocate temperatures array\n");
 
   dataset = H5Dopen(tempfile_id, "Bins/Temperature_bins", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset Bins/Temperature_bins");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->Temperatures);
   if (status < 0) error("error reading temperatures");
@@ -166,6 +168,7 @@ INLINE static void read_xray_header(struct xray_properties *xrays,
     error("Failed to allocate densities array\n");
 
   dataset = H5Dopen(tempfile_id, "Bins/Density_bins", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset Bins/Density_bins");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->Densities);
   if (status < 0) error("error reading densities");
@@ -178,6 +181,7 @@ INLINE static void read_xray_header(struct xray_properties *xrays,
     error("Failed to allocate He_bins array\n");
 
   dataset = H5Dopen(tempfile_id, "Bins/He_bins", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset Bins/He_bins");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->He_bins);
   if (status < 0) error("error reading Helium massfractions");
@@ -191,6 +195,7 @@ INLINE static void read_xray_header(struct xray_properties *xrays,
     error("Failed to allocate Solar_metallicity array\n");
 
   dataset = H5Dopen(tempfile_id, "Bins/Solar_metallicities", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset Bins/Solar_metallicities");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->Log10_solar_metallicity);
   if (status < 0) error("error reading solar metalicities");
@@ -211,6 +216,7 @@ INLINE static void read_xray_header(struct xray_properties *xrays,
     error("Failed to allocate Redshifts array\n");
 
   dataset = H5Dopen(tempfile_id, "Bins/Redshift_bins", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset Bins/Redshift_bins");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->Redshifts);
   if (status < 0) error("error reading redshift bins");
@@ -223,11 +229,16 @@ INLINE static void read_xray_header(struct xray_properties *xrays,
     error("Failed to allocate element_mass array\n");
 
   dataset = H5Dopen(tempfile_id, "Bins/Element_masses", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset Bins/Element_masses");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->element_mass);
   if (status < 0) error("error reading element masses");
   status = H5Dclose(dataset);
   if (status < 0) error("error closing dataset");
+
+  /* Close file */
+  status = H5Fclose(tempfile_id);
+  if (status < 0) error("error closing file");
 }
 
 /**
@@ -244,6 +255,7 @@ INLINE static void read_xray_table(struct xray_properties *xrays,
 
   /* Open File */
   hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  if (file_id < 0) error("unable to open file %s\n", fname);
 
   // erosita-low intrinsic photons
   if (swift_memalign("xrays_table_erosita_low_photons",
@@ -259,6 +271,7 @@ INLINE static void read_xray_table(struct xray_properties *xrays,
   /* Read full table */
   hid_t dataset =
       H5Dopen(file_id, "erosita-low/photons_intrinsic", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset erosita-low/photons_intrinsic");
   herr_t status =
       H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
               xrays->emissivity_erosita_low_intrinsic_photons);
@@ -279,6 +292,8 @@ INLINE static void read_xray_table(struct xray_properties *xrays,
 
   /* Read full table */
   dataset = H5Dopen(file_id, "erosita-high/photons_intrinsic", H5P_DEFAULT);
+  if (dataset < 0)
+    error("error opening dataset erosita-high/photons_intrinsic");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->emissivity_erosita_high_intrinsic_photons);
   if (status < 0) error("error reading X-Ray table\n");
@@ -296,6 +311,7 @@ INLINE static void read_xray_table(struct xray_properties *xrays,
 
   /* Read full table */
   dataset = H5Dopen(file_id, "ROSAT/photons_intrinsic", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset ROSAT/photons_intrinsic");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->emissivity_ROSAT_intrinsic_photons);
   if (status < 0) error("error reading X-Ray table\n");
@@ -315,6 +331,8 @@ INLINE static void read_xray_table(struct xray_properties *xrays,
 
   /* Read full table */
   dataset = H5Dopen(file_id, "erosita-low/energies_intrinsic", H5P_DEFAULT);
+  if (dataset < 0)
+    error("error opening dataset erosita-low/energies_intrinsic");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->emissivity_erosita_low_intrinsic_energies);
   if (status < 0) error("error reading X-Ray table\n");
@@ -335,6 +353,8 @@ INLINE static void read_xray_table(struct xray_properties *xrays,
 
   /* Read full table */
   dataset = H5Dopen(file_id, "erosita-high/energies_intrinsic", H5P_DEFAULT);
+  if (dataset < 0)
+    error("error opening dataset erosita-high/energies_intrinsic");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->emissivity_erosita_high_intrinsic_energies);
   if (status < 0) error("error reading X-Ray table\n");
@@ -353,6 +373,7 @@ INLINE static void read_xray_table(struct xray_properties *xrays,
 
   /* Read full table */
   dataset = H5Dopen(file_id, "ROSAT/energies_intrinsic", H5P_DEFAULT);
+  if (dataset < 0) error("error opening dataset ROSAT/energies_intrinsic");
   status = H5Dread(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                    xrays->emissivity_ROSAT_intrinsic_energies);
   if (status < 0) error("error reading X-Ray table\n");

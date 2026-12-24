@@ -96,10 +96,12 @@ void swift_ost_store_copy(struct swift_ost_store *ost_infos_src,
  * @param ost_infos pointer to the storage structure.
  */
 void swift_ost_store_init(struct swift_ost_store *ost_infos) {
-#ifdef HAVE_LUSTREAPI
-  swift_ost_store_alloc(ost_infos, PREALLOC);
+  ost_infos->infos = NULL;
   ost_infos->count = 0;
   ost_infos->fullcount = 0;
+  ost_infos->size = 0;
+#ifdef HAVE_LUSTREAPI
+  swift_ost_store_alloc(ost_infos, PREALLOC);
 #endif
 }
 
@@ -111,11 +113,11 @@ void swift_ost_store_init(struct swift_ost_store *ost_infos) {
 void swift_ost_store_free(struct swift_ost_store *ost_infos) {
 #ifdef HAVE_LUSTREAPI
   free(ost_infos->infos);
+#endif
   ost_infos->infos = NULL;
   ost_infos->count = 0;
   ost_infos->fullcount = 0;
   ost_infos->size = 0;
-#endif
 }
 
 /**
@@ -225,7 +227,7 @@ static void swift_ost_store(struct swift_ost_store *ost_infos, int index,
  */
 int swift_ost_scan(const char *path, struct swift_ost_store *ost_infos) {
 
-  int rc = 0;
+  int rc = 1;
 #ifdef HAVE_LUSTREAPI
   char mntdir[PATH_MAX] = {0};
   char fsname[PATH_MAX] = {0};
@@ -463,13 +465,18 @@ void swift_ost_select(struct swift_ost_store *ost_infos, const char *filepath,
   /* Initialise the struct. */
   swift_ost_store_init(ost_infos);
 
+#ifdef HAVE_LUSTREAPI
   /* Get directory of filepath. */
   char *filepathc = strdup(filepath);
+  if (filepathc == NULL)
+    error("Failed to duplicate filepath '%s' for Lustre OST scan", filepath);
   char *dirp = dirname(filepathc);
 
   /* Scan for all OSTs. */
   int rc = swift_ost_scan(dirp, ost_infos);
-  free(dirp);
+  /* Free the strdup() buffer, not dirp: POSIX dirname() may return a pointer
+   * to static storage (e.g. "." when filepath has no '/'). */
+  free(filepathc);
 
   /* If does not succeed we do nothing, probably not a lustre mount. */
   if (rc == 0) {
@@ -552,4 +559,7 @@ void swift_ost_select(struct swift_ost_store *ost_infos, const char *filepath,
     /* If the scan failed we do nothing, this is probably not a lustre mount. */
     message("Lustre OST scan failed, is this a lustre mount?");
   }
+#else
+  message("Lustre API support not compiled in; skipping OST selection");
+#endif
 }

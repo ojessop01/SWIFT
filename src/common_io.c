@@ -56,6 +56,7 @@
 
 /* Some standard headers. */
 #include <math.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -104,6 +105,16 @@ hid_t io_hdf5_type(enum IO_DATA_TYPE type) {
       return H5T_NATIVE_CHAR;
     case BOOL:
       return H5T_NATIVE_HBOOL;
+    case SIZE_T:
+      if (sizeof(size_t) == sizeof(unsigned long))
+        return H5T_NATIVE_ULONG;
+      else if (sizeof(size_t) == sizeof(unsigned long long))
+        return H5T_NATIVE_ULLONG;
+      else if (sizeof(size_t) == sizeof(unsigned int))
+        return H5T_NATIVE_UINT;
+      else
+        error("Unsupported sizeof(size_t)");
+      return 0;
     default:
       error("Unknown type");
       return 0;
@@ -144,6 +155,40 @@ void io_read_attribute(hid_t grp, const char *name, enum IO_DATA_TYPE type,
   const hid_t h_attr = H5Aopen(grp, name, H5P_DEFAULT);
   if (h_attr < 0) error("Error while opening attribute '%s'", name);
 
+  const hsize_t count = io_get_number_element_in_attribute(h_attr);
+  if (count != 1)
+    error("Attribute '%s' has %llu elements, expected 1", name,
+          (unsigned long long)count);
+
+  const hid_t h_err = H5Aread(h_attr, io_hdf5_type(type), data);
+  if (h_err < 0) error("Error while reading attribute '%s'", name);
+
+  H5Aclose(h_attr);
+}
+
+/**
+ * @brief Reads an attribute with between 1 and max_elements entries from a
+ * given HDF5 group.
+ *
+ * @param grp The group from which to read.
+ * @param name The name of the attribute to read.
+ * @param type The #IO_DATA_TYPE of the attribute.
+ * @param data (output) The attribute read from the HDF5 group.
+ * @param max_elements Maximum number of elements the destination buffer holds.
+ *
+ * Calls #error() if an error occurs or the attribute exceeds max_elements.
+ */
+void io_read_attribute_max(hid_t grp, const char *name, enum IO_DATA_TYPE type,
+                           void *data, hsize_t max_elements) {
+
+  const hid_t h_attr = H5Aopen(grp, name, H5P_DEFAULT);
+  if (h_attr < 0) error("Error while opening attribute '%s'", name);
+
+  const hsize_t count = io_get_number_element_in_attribute(h_attr);
+  if (count < 1 || count > max_elements)
+    error("Attribute '%s' has %llu elements, expected between 1 and %llu", name,
+          (unsigned long long)count, (unsigned long long)max_elements);
+
   const hid_t h_err = H5Aread(h_attr, io_hdf5_type(type), data);
   if (h_err < 0) error("Error while reading attribute '%s'", name);
 
@@ -180,22 +225,27 @@ void io_read_attribute_graceful(hid_t grp, const char *name,
     const hid_t h_attr = H5Aopen(grp, name, H5P_DEFAULT);
 
     if (h_attr >= 0) {
-      const hid_t h_err = H5Aread(h_attr, io_hdf5_type(type), data);
-      if (h_err < 0) {
-        /* Explicitly do nothing unless debugging checks are activated */
+      const hsize_t count = io_get_number_element_in_attribute(h_attr);
+      if (count != 1) {
 #ifdef SWIFT_DEBUG_CHECKS
-        message("WARNING: unable to read attribute '%s'", name);
+        message("WARNING: attribute '%s' has %llu elements, expected 1", name,
+                (unsigned long long)count);
 #endif
+      } else {
+        const hid_t h_err = H5Aread(h_attr, io_hdf5_type(type), data);
+        if (h_err < 0) {
+          /* Explicitly do nothing unless debugging checks are activated */
+#ifdef SWIFT_DEBUG_CHECKS
+          message("WARNING: unable to read attribute '%s'", name);
+#endif
+        }
       }
+      H5Aclose(h_attr);
     } else {
 #ifdef SWIFT_DEBUG_CHECKS
-      if (h_attr < 0) {
-        message("WARNING: was unable to open attribute '%s'", name);
-      }
+      message("WARNING: was unable to open attribute '%s'", name);
 #endif
     }
-
-    H5Aclose(h_attr);
   }
 }
 
@@ -247,22 +297,27 @@ hsize_t io_get_number_element_in_attribute(hid_t attr) {
 
   /* Read the number of dimensions */
   const int ndims = H5Sget_simple_extent_ndims(space);
-
-  /* Read the dimensions */
-  hsize_t *dims = (hsize_t *)malloc(sizeof(hsize_t) * ndims);
-  H5Sget_simple_extent_dims(space, dims, NULL);
+  if (ndims < 0) error("Failed to get number of dimensions in attribute");
 
   /* Compute number of elements */
   hsize_t count = 1;
-  for (int i = 0; i < ndims; i++) {
-    count *= dims[i];
+  if (ndims > 0) {
+    hsize_t *dims = (hsize_t *)malloc(sizeof(hsize_t) * (size_t)ndims);
+    if (dims == NULL) error("Failed to allocate memory for attribute dims");
+    if (H5Sget_simple_extent_dims(space, dims, NULL) < 0)
+      error("Failed to get attribute dimensions");
+    for (int i = 0; i < ndims; i++) {
+      count *= dims[i];
+    }
+    free(dims);
+  } else if (H5Sget_simple_extent_type(space) == H5S_NULL) {
+    count = 0;
   }
 
   /* Cleanup */
-  free(dims);
   H5Sclose(space);
   return count;
-};
+}
 
 /**
  * @brief Reads an attribute (array) from a given HDF5 group.
@@ -319,22 +374,27 @@ hsize_t io_get_number_element_in_dataset(hid_t dataset) {
 
   /* Read the number of dimensions */
   const int ndims = H5Sget_simple_extent_ndims(space);
-
-  /* Read the dimensions */
-  hsize_t *dims = (hsize_t *)malloc(sizeof(hsize_t) * ndims);
-  H5Sget_simple_extent_dims(space, dims, NULL);
+  if (ndims < 0) error("Failed to get number of dimensions in dataset");
 
   /* Compute number of elements */
   hsize_t count = 1;
-  for (int i = 0; i < ndims; i++) {
-    count *= dims[i];
+  if (ndims > 0) {
+    hsize_t *dims = (hsize_t *)malloc(sizeof(hsize_t) * (size_t)ndims);
+    if (dims == NULL) error("Failed to allocate memory for dataset dims");
+    if (H5Sget_simple_extent_dims(space, dims, NULL) < 0)
+      error("Failed to get dataset dimensions");
+    for (int i = 0; i < ndims; i++) {
+      count *= dims[i];
+    }
+    free(dims);
+  } else if (H5Sget_simple_extent_type(space) == H5S_NULL) {
+    count = 0;
   }
 
   /* Cleanup */
-  free(dims);
   H5Sclose(space);
   return count;
-};
+}
 
 /**
  * @brief Reads a dataset (array) from a given HDF5 group.
@@ -422,6 +482,10 @@ void io_write_attribute(hid_t grp, const char *name, enum IO_DATA_TYPE type,
 void io_writeStringAttribute(hid_t grp, const char *name, const char *str,
                              int length) {
 
+  if (length < 0)
+    error("Invalid negative length '%i' for string attribute '%s'.", length,
+          name);
+
   const hid_t h_space = H5Screate(H5S_SCALAR);
   if (h_space < 0)
     error("Error while creating dataspace for attribute '%s'.", name);
@@ -429,14 +493,21 @@ void io_writeStringAttribute(hid_t grp, const char *name, const char *str,
   const hid_t h_type = H5Tcopy(H5T_C_S1);
   if (h_type < 0) error("Error while copying datatype 'H5T_C_S1'.");
 
-  const hid_t h_err = H5Tset_size(h_type, length);
-  if (h_err < 0) error("Error while resizing attribute type to '%i'.", length);
+  /* HDF5 rejects H5Tset_size(..., 0) for fixed-length strings; store a single
+   * NUL byte so readers recover an empty string cleanly. */
+  const char empty[1] = {'\0'};
+  const size_t write_len = (length > 0) ? (size_t)length : 1;
+  const char *write_str = (length > 0) ? str : empty;
+
+  const hid_t h_err = H5Tset_size(h_type, write_len);
+  if (h_err < 0)
+    error("Error while resizing attribute type to '%zu'.", write_len);
 
   const hid_t h_attr = H5Acreate1(grp, name, h_type, h_space, H5P_DEFAULT);
   if (h_attr < 0) error("Error while creating attribute '%s'.", name);
 
-  const hid_t h_err2 = H5Awrite(h_attr, h_type, str);
-  if (h_err2 < 0) error("Error while reading attribute '%s'.", name);
+  const hid_t h_err2 = H5Awrite(h_attr, h_type, write_str);
+  if (h_err2 < 0) error("Error while writing attribute '%s'.", name);
 
   H5Tclose(h_type);
   H5Sclose(h_space);
@@ -480,7 +551,8 @@ void io_write_attribute_i(hid_t grp, const char *name, int data) {
  * @param data The value to write
  */
 void io_write_attribute_b(hid_t grp, const char *name, int data) {
-  io_write_attribute(grp, name, BOOL, &data, 1);
+  const hbool_t val = (data != 0);
+  io_write_attribute(grp, name, BOOL, &val, 1);
 }
 
 /**
@@ -510,7 +582,7 @@ void io_write_attribute_ll(hid_t grp, const char *name, long long data) {
  * @param str The string to write
  */
 void io_write_attribute_s(hid_t grp, const char *name, const char *str) {
-  io_writeStringAttribute(grp, name, str, strlen(str));
+  io_writeStringAttribute(grp, name, str, str != NULL ? (int)strlen(str) : 0);
 }
 
 /**
@@ -747,6 +819,7 @@ void io_read_unit_system(hid_t h_file, struct unit_system *ic_units,
 
   if (mpi_rank == 0) message("Reading IC units from ICs.");
   hid_t h_grp = H5Gopen(h_file, "/Units", H5P_DEFAULT);
+  if (h_grp < 0) error("Error while opening '/Units' group in ICs.");
 
   /* Ok, Read the damn thing */
   io_read_attribute(h_grp, "Unit length in cgs (U_L)", DOUBLE,
@@ -861,19 +934,27 @@ void io_write_part_type_names(hid_t h_grp) {
 
   io_write_attribute_i(h_grp, "NumPartTypes", swift_type_count);
 
-  /* Create an array of partcle type names */
+  /* Create a zero-initialised array of particle type names */
   const int name_length = 128;
   char names[swift_type_count][name_length];
-  for (int i = 0; i < swift_type_count; ++i)
-    strcpy(names[i], part_type_names[i]);
+  memset(names, 0, sizeof(names));
+  for (int i = 0; i < swift_type_count; ++i) {
+    strncpy(names[i], part_type_names[i], name_length - 1);
+    names[i][name_length - 1] = '\0';
+  }
 
   hsize_t dims[1] = {swift_type_count};
   hid_t type = H5Tcopy(H5T_C_S1);
-  H5Tset_size(type, name_length);
+  if (type < 0) error("Error while copying datatype 'H5T_C_S1'.");
+  if (H5Tset_size(type, name_length) < 0)
+    error("Error while setting datatype size for 'PartTypeNames'.");
   hid_t space = H5Screate_simple(1, dims, NULL);
+  if (space < 0) error("Error while creating dataspace for 'PartTypeNames'.");
   hid_t dset = H5Dcreate(h_grp, "PartTypeNames", type, space, H5P_DEFAULT,
                          H5P_DEFAULT, H5P_DEFAULT);
-  H5Dwrite(dset, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, names[0]);
+  if (dset < 0) error("Error while creating dataset 'PartTypeNames'.");
+  if (H5Dwrite(dset, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, names[0]) < 0)
+    error("Error while writing dataset 'PartTypeNames'.");
   H5Dclose(dset);
   H5Tclose(type);
   H5Sclose(space);
@@ -909,6 +990,8 @@ size_t io_sizeof_type(enum IO_DATA_TYPE type) {
       return sizeof(double);
     case CHAR:
       return sizeof(char);
+    case BOOL:
+      return sizeof(bool);
     case SIZE_T:
       return sizeof(size_t);
     default:
@@ -970,6 +1053,9 @@ void io_fill_default_value(void *dest, enum IO_DATA_TYPE type, int dimension,
       break;
     case CHAR:
       IO_FILL_DEFAULT(char);
+      break;
+    case BOOL:
+      IO_FILL_DEFAULT(bool);
       break;
     case SIZE_T:
       IO_FILL_DEFAULT(size_t);
@@ -1094,41 +1180,41 @@ struct duplication_data {
   struct spart *sparts;
   struct bpart *bparts;
   struct sink *sinks;
-  int Ndm;
-  int Ngas;
-  int Nstars;
-  int Nblackholes;
-  int Nsinks;
+  size_t Ndm;
+  size_t Ngas;
+  size_t Nstars;
+  size_t Nblackholes;
+  size_t Nsinks;
 };
 
 void io_duplicate_hydro_gparts_mapper(void *restrict data, int Ngas,
                                       void *restrict extra_data) {
 
   struct duplication_data *temp = (struct duplication_data *)extra_data;
-  const int Ndm = temp->Ndm;
+  const size_t Ndm = temp->Ndm;
   struct part *parts = (struct part *)data;
   const ptrdiff_t offset = parts - temp->parts;
-  struct gpart *gparts = temp->gparts + offset;
+  struct gpart *gparts = temp->gparts + offset + Ndm;
 
   for (int i = 0; i < Ngas; ++i) {
 
     /* Duplicate the crucial information */
-    gparts[i + Ndm].x[0] = parts[i].x[0];
-    gparts[i + Ndm].x[1] = parts[i].x[1];
-    gparts[i + Ndm].x[2] = parts[i].x[2];
+    gparts[i].x[0] = parts[i].x[0];
+    gparts[i].x[1] = parts[i].x[1];
+    gparts[i].x[2] = parts[i].x[2];
 
-    gparts[i + Ndm].v_full[0] = parts[i].v[0];
-    gparts[i + Ndm].v_full[1] = parts[i].v[1];
-    gparts[i + Ndm].v_full[2] = parts[i].v[2];
+    gparts[i].v_full[0] = parts[i].v[0];
+    gparts[i].v_full[1] = parts[i].v[1];
+    gparts[i].v_full[2] = parts[i].v[2];
 
-    gparts[i + Ndm].mass = hydro_get_mass(&parts[i]);
+    gparts[i].mass = hydro_get_mass(&parts[i]);
 
     /* Set gpart type */
-    gparts[i + Ndm].type = swift_type_gas;
+    gparts[i].type = swift_type_gas;
 
     /* Link the particles */
-    gparts[i + Ndm].id_or_neg_offset = -(long long)(offset + i);
-    parts[i].gpart = &gparts[i + Ndm];
+    gparts[i].id_or_neg_offset = -(long long)(offset + i);
+    parts[i].gpart = &gparts[i];
   }
 }
 
@@ -1161,30 +1247,30 @@ void io_duplicate_stars_gparts_mapper(void *restrict data, int Nstars,
                                       void *restrict extra_data) {
 
   struct duplication_data *temp = (struct duplication_data *)extra_data;
-  const int Ndm = temp->Ndm;
+  const size_t Ndm = temp->Ndm;
   struct spart *sparts = (struct spart *)data;
   const ptrdiff_t offset = sparts - temp->sparts;
-  struct gpart *gparts = temp->gparts + offset;
+  struct gpart *gparts = temp->gparts + offset + Ndm;
 
   for (int i = 0; i < Nstars; ++i) {
 
     /* Duplicate the crucial information */
-    gparts[i + Ndm].x[0] = sparts[i].x[0];
-    gparts[i + Ndm].x[1] = sparts[i].x[1];
-    gparts[i + Ndm].x[2] = sparts[i].x[2];
+    gparts[i].x[0] = sparts[i].x[0];
+    gparts[i].x[1] = sparts[i].x[1];
+    gparts[i].x[2] = sparts[i].x[2];
 
-    gparts[i + Ndm].v_full[0] = sparts[i].v[0];
-    gparts[i + Ndm].v_full[1] = sparts[i].v[1];
-    gparts[i + Ndm].v_full[2] = sparts[i].v[2];
+    gparts[i].v_full[0] = sparts[i].v[0];
+    gparts[i].v_full[1] = sparts[i].v[1];
+    gparts[i].v_full[2] = sparts[i].v[2];
 
-    gparts[i + Ndm].mass = sparts[i].mass;
+    gparts[i].mass = sparts[i].mass;
 
     /* Set gpart type */
-    gparts[i + Ndm].type = swift_type_stars;
+    gparts[i].type = swift_type_stars;
 
     /* Link the particles */
-    gparts[i + Ndm].id_or_neg_offset = -(long long)(offset + i);
-    sparts[i].gpart = &gparts[i + Ndm];
+    gparts[i].id_or_neg_offset = -(long long)(offset + i);
+    sparts[i].gpart = &gparts[i];
   }
 }
 
@@ -1219,30 +1305,30 @@ void io_duplicate_sinks_gparts_mapper(void *restrict data, int Nsinks,
                                       void *restrict extra_data) {
 
   struct duplication_data *temp = (struct duplication_data *)extra_data;
-  const int Ndm = temp->Ndm;
+  const size_t Ndm = temp->Ndm;
   struct sink *sinks = (struct sink *)data;
   const ptrdiff_t offset = sinks - temp->sinks;
-  struct gpart *gparts = temp->gparts + offset;
+  struct gpart *gparts = temp->gparts + offset + Ndm;
 
   for (int i = 0; i < Nsinks; ++i) {
 
     /* Duplicate the crucial information */
-    gparts[i + Ndm].x[0] = sinks[i].x[0];
-    gparts[i + Ndm].x[1] = sinks[i].x[1];
-    gparts[i + Ndm].x[2] = sinks[i].x[2];
+    gparts[i].x[0] = sinks[i].x[0];
+    gparts[i].x[1] = sinks[i].x[1];
+    gparts[i].x[2] = sinks[i].x[2];
 
-    gparts[i + Ndm].v_full[0] = sinks[i].v[0];
-    gparts[i + Ndm].v_full[1] = sinks[i].v[1];
-    gparts[i + Ndm].v_full[2] = sinks[i].v[2];
+    gparts[i].v_full[0] = sinks[i].v[0];
+    gparts[i].v_full[1] = sinks[i].v[1];
+    gparts[i].v_full[2] = sinks[i].v[2];
 
-    gparts[i + Ndm].mass = sinks[i].mass;
+    gparts[i].mass = sinks[i].mass;
 
     /* Set gpart type */
-    gparts[i + Ndm].type = swift_type_sink;
+    gparts[i].type = swift_type_sink;
 
     /* Link the particles */
-    gparts[i + Ndm].id_or_neg_offset = -(long long)(offset + i);
-    sinks[i].gpart = &gparts[i + Ndm];
+    gparts[i].id_or_neg_offset = -(long long)(offset + i);
+    sinks[i].gpart = &gparts[i];
   }
 }
 
@@ -1278,30 +1364,30 @@ void io_duplicate_black_holes_gparts_mapper(void *restrict data,
                                             void *restrict extra_data) {
 
   struct duplication_data *temp = (struct duplication_data *)extra_data;
-  const int Ndm = temp->Ndm;
+  const size_t Ndm = temp->Ndm;
   struct bpart *bparts = (struct bpart *)data;
   const ptrdiff_t offset = bparts - temp->bparts;
-  struct gpart *gparts = temp->gparts + offset;
+  struct gpart *gparts = temp->gparts + offset + Ndm;
 
   for (int i = 0; i < Nblackholes; ++i) {
 
     /* Duplicate the crucial information */
-    gparts[i + Ndm].x[0] = bparts[i].x[0];
-    gparts[i + Ndm].x[1] = bparts[i].x[1];
-    gparts[i + Ndm].x[2] = bparts[i].x[2];
+    gparts[i].x[0] = bparts[i].x[0];
+    gparts[i].x[1] = bparts[i].x[1];
+    gparts[i].x[2] = bparts[i].x[2];
 
-    gparts[i + Ndm].v_full[0] = bparts[i].v[0];
-    gparts[i + Ndm].v_full[1] = bparts[i].v[1];
-    gparts[i + Ndm].v_full[2] = bparts[i].v[2];
+    gparts[i].v_full[0] = bparts[i].v[0];
+    gparts[i].v_full[1] = bparts[i].v[1];
+    gparts[i].v_full[2] = bparts[i].v[2];
 
-    gparts[i + Ndm].mass = bparts[i].mass;
+    gparts[i].mass = bparts[i].mass;
 
     /* Set gpart type */
-    gparts[i + Ndm].type = swift_type_black_hole;
+    gparts[i].type = swift_type_black_hole;
 
     /* Link the particles */
-    gparts[i + Ndm].id_or_neg_offset = -(long long)(offset + i);
-    bparts[i].gpart = &gparts[i + Ndm];
+    gparts[i].id_or_neg_offset = -(long long)(offset + i);
+    bparts[i].gpart = &gparts[i];
   }
 }
 
@@ -1755,6 +1841,10 @@ void io_get_snapshot_filename(char filename[FILENAME_BUFFER_SIZE],
   int snap_number = -1;
   int number_digits = -1;
   if (output_list && output_list->alternative_labels_on) {
+    if (snap_count < 0 || (size_t)snap_count >= output_list->size)
+      error(
+          "Snapshot output count (%d) out of range for output list (size %zu)",
+          snap_count, output_list->size);
     snap_number = output_list->snapshot_labels[snap_count];
     number_digits = 0;
   } else if (snapshots_invoke_stf) {
@@ -1770,11 +1860,14 @@ void io_get_snapshot_filename(char filename[FILENAME_BUFFER_SIZE],
   if (strlen(subdir) > 0) {
     len_file = snprintf(filename, FILENAME_BUFFER_SIZE, "%s/%s_%0*d.hdf5",
                         subdir, basename, number_digits, snap_number);
-    len_xmf = snprintf(xmf_filename, FILENAME_BUFFER_SIZE, "%s/%s.xmf",
-                       default_subdir, default_basename);
   } else {
     len_file = snprintf(filename, FILENAME_BUFFER_SIZE, "%s_%0*d.hdf5",
                         basename, number_digits, snap_number);
+  }
+  if (strlen(default_subdir) > 0) {
+    len_xmf = snprintf(xmf_filename, FILENAME_BUFFER_SIZE, "%s/%s.xmf",
+                       default_subdir, default_basename);
+  } else {
     len_xmf = snprintf(xmf_filename, FILENAME_BUFFER_SIZE, "%s.xmf",
                        default_basename);
   }
