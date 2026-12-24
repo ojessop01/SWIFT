@@ -46,7 +46,8 @@
  * @param c The top level cell.
  * @param los The line of sight structure.
  */
-int does_los_intersect(const struct cell *c, const struct line_of_sight *los) {
+static INLINE int does_los_intersect(const struct cell *c,
+                                     const struct line_of_sight *los) {
 
   /* Empty cell? */
   if (c->hydro.count == 0) return 0;
