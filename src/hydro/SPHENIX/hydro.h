@@ -882,7 +882,9 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_force(
 
   /* Calculate the current appropriate value of the AV based on the above */
   const float alpha_loc =
-      hydro_props->viscosity.alpha_max * S / (soundspeed_square + S);
+      (soundspeed_square + S > 0.f)
+          ? hydro_props->viscosity.alpha_max * S / (soundspeed_square + S)
+          : 0.f;
 
   if (alpha_loc > p->viscosity.alpha) {
     /* Reset the value of alpha to the appropriate value */
@@ -911,7 +913,7 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_force(
   const float diffusion_timescale_physical_inverse =
       v_sig_physical * kernel_support_physical_inv;
 
-  const float sqrt_u_inv = 1.f / sqrtf(p->u);
+  const float sqrt_u_inv = p->u > 0.f ? 1.f / sqrtf(p->u) : 0.f;
 
   /* Calculate initial value of alpha dt before bounding */
   /* Evolution term: following Schaller+ 2015. This is made up of several
@@ -941,11 +943,20 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_force(
 
   /* This also enforces alpha_diff < alpha_diff_max */
 
-  const float viscous_diffusion_limit =
-      hydro_props->diffusion.alpha_max *
-      (1.f - p->force.alpha_visc_max_ngb / hydro_props->viscosity.alpha_max);
+  /* Guard against zero viscosity alpha_max and clamp limit >= 0 so
+   * alpha_visc_max_ngb > alpha_max cannot drive alpha_diff negative. */
+  if (hydro_props->viscosity.alpha_max > 0.f) {
+    const float viscous_diffusion_limit = max(
+        0.f,
+        hydro_props->diffusion.alpha_max *
+            (1.f -
+             p->force.alpha_visc_max_ngb / hydro_props->viscosity.alpha_max));
 
-  new_diffusion_alpha = min(new_diffusion_alpha, viscous_diffusion_limit);
+    new_diffusion_alpha = min(new_diffusion_alpha, viscous_diffusion_limit);
+  } else {
+    new_diffusion_alpha =
+        min(new_diffusion_alpha, hydro_props->diffusion.alpha_max);
+  }
 
   p->diffusion.alpha = new_diffusion_alpha;
 }

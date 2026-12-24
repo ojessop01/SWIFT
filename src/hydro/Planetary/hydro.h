@@ -392,10 +392,11 @@ hydro_set_drifted_physical_internal_energy(
 
   /* Now recompute the extra quantities */
 
-  /* Compute the sound speed */
+  /* Compute the pressure and sound speed */
   const float pressure =
       gas_pressure_from_internal_energy(p->rho, p->u, p->mat_id);
-  const float soundspeed = hydro_get_comoving_soundspeed(p);
+  const float soundspeed =
+      gas_soundspeed_from_internal_energy(p->rho, p->u, p->mat_id);
 
   /* Update variables. */
   p->force.pressure = pressure;
@@ -764,7 +765,7 @@ __attribute__((always_inline)) INLINE static void hydro_reset_acceleration(
   /* Reset the time derivatives. */
   p->u_dt = 0.0f;
   p->force.h_dt = 0.0f;
-  p->force.v_sig = p->force.soundspeed;
+  p->force.v_sig = 2.f * p->force.soundspeed;
 }
 
 /**

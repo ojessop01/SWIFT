@@ -378,25 +378,28 @@ hydro_set_physical_internal_energy(struct part *p, struct xpart *xp,
  *
  * @param p The particle of interest.
  * @param cosmo Cosmology data structure
+ * @param pressure_floor The properties of the pressure floor.
  * @param u The physical internal energy
  */
 __attribute__((always_inline)) INLINE static void
-hydro_set_drifted_physical_internal_energy(struct part *p,
-                                           const struct cosmology *cosmo,
-                                           const float u) {
+hydro_set_drifted_physical_internal_energy(
+    struct part *p, const struct cosmology *cosmo,
+    const struct pressure_floor_props *pressure_floor, const float u) {
 
-  /* Store ratio of new internal energy to old internal energy, as we use this
-   * in the drifting of the pressure. */
-  float internal_energy_ratio = 1.f / p->u;
+  /* Store old internal energy to rescale the smoothed pressure. */
+  const float u_old = p->u;
 
   /* Update the internal energy */
   p->u = u / cosmo->a_factor_internal_energy;
-  internal_energy_ratio *= p->u;
 
   /* Now we can use this to 'update' the value of the smoothed pressure. To
    * truly update this variable, we would need another loop over neighbours
    * using the new internal energies of everyone, but that's not feasible. */
-  p->pressure_bar *= internal_energy_ratio;
+  if (u_old > 0.f) {
+    p->pressure_bar *= p->u / u_old;
+  } else {
+    p->pressure_bar = gas_pressure_from_internal_energy(p->rho, p->u);
+  }
 
   /* Now recompute the extra quantities */
 
@@ -817,7 +820,9 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_force(
 
   /* Calculate the current appropriate value of the AV based on the above */
   const float alpha_loc =
-      hydro_props->viscosity.alpha_max * S / (v_sig_square + S);
+      (v_sig_square + S > 0.f)
+          ? hydro_props->viscosity.alpha_max * S / (v_sig_square + S)
+          : 0.f;
 
   if (alpha_loc > p->viscosity.alpha) {
     /* Reset the value of alpha to the appropriate value */
@@ -842,7 +847,7 @@ __attribute__((always_inline)) INLINE static void hydro_prepare_force(
   const float diffusion_timescale_physical_inverse =
       v_sig_physical * kernel_support_physical_inv;
 
-  const float sqrt_u_inv = 1.f / sqrtf(p->u);
+  const float sqrt_u_inv = p->u > 0.f ? 1.f / sqrtf(p->u) : 0.f;
 
   /* Calculate initial value of alpha dt before bounding */
   /* Evolution term: following Schaller+ 2015. This is made up of several
@@ -942,9 +947,8 @@ __attribute__((always_inline)) INLINE static void hydro_predict_extra(
     const struct entropy_floor_properties *floor_props,
     const struct pressure_floor_props *pressure_floor) {
 
-  /* Store ratio of new internal energy to old internal energy, as we use this
-   * in the drifting of the pressure. */
-  float internal_energy_ratio = 1.f / p->u;
+  /* Store old internal energy to rescale the smoothed pressure. */
+  const float u_old = p->u;
 
   /* Predict the internal energy */
   p->u += p->u_dt * dt_therm;
@@ -983,13 +987,14 @@ __attribute__((always_inline)) INLINE static void hydro_predict_extra(
   p->u = max(p->u, min_u);
 
   /* Now that p->u has been properly bounded, we can use it to apply the
-   * drift for the pressure */
-  internal_energy_ratio *= p->u;
-
-  /* Now we can use this to 'update' the value of the smoothed pressure. To
-   * truly update this variable, we would need another loop over neighbours
-   * using the new internal energies of everyone, but that's not feasible. */
-  p->pressure_bar *= internal_energy_ratio;
+   * drift for the pressure. To truly update this variable, we would need
+   * another loop over neighbours using the new internal energies of everyone,
+   * but that's not feasible. */
+  if (u_old > 0.f) {
+    p->pressure_bar *= p->u / u_old;
+  } else {
+    p->pressure_bar = gas_pressure_from_internal_energy(p->rho, p->u);
+  }
 
   /* Compute the new sound speed */
   const float soundspeed =
