@@ -72,8 +72,9 @@ __attribute__((always_inline)) INLINE static void rt_check_unphysical_state(
   }
 
   /* Check for too high fluxes */
-  const double flux2 =
-      flux[0] * flux[0] + flux[1] * flux[1] + flux[2] * flux[2];
+  const double flux2 = (double)flux[0] * (double)flux[0] +
+                       (double)flux[1] * (double)flux[1] +
+                       (double)flux[2] * (double)flux[2];
   const double flux_norm = sqrt(flux2);
   const double flux_max = rt_params.reduced_speed_of_light * *energy_density;
   if (flux_norm > flux_max) {
@@ -113,9 +114,11 @@ __attribute__((always_inline)) INLINE static void rt_check_unphysical_state_ICs(
     error("Got inf/nan energy_density: %g", *energy_density);
 
   /* Check for too high fluxes */
-  const float flux2 = flux[0] * flux[0] + flux[1] * flux[1] + flux[2] * flux[2];
-  const float flux_norm = sqrtf(flux2);
-  const float flux_max = c * *energy_density;
+  const double flux2 = (double)flux[0] * (double)flux[0] +
+                       (double)flux[1] * (double)flux[1] +
+                       (double)flux[2] * (double)flux[2];
+  const double flux_norm = sqrt(flux2);
+  const double flux_max = c * (double)*energy_density;
   if (flux_max > FLT_MAX || isnan(flux_max))
     error("Got inf/nan flux_max: %g", flux_max);
   if (flux_norm > FLT_MAX || isnan(flux_norm))
@@ -196,15 +199,15 @@ rt_check_unphysical_mass_fractions(struct part *restrict p) {
   }
 
 #ifdef SWIFT_RT_DEBUG_CHECKS
-  if (p->rt_data.tchem.mass_fraction_HI < -1e4)
+  if (p->rt_data.tchem.mass_fraction_HI < -1e-4f)
     message("WARNING: Got negative HI mass fraction?");
-  if (p->rt_data.tchem.mass_fraction_HII < -1e4)
+  if (p->rt_data.tchem.mass_fraction_HII < -1e-4f)
     message("WARNING: Got negative HII mass fraction?");
-  if (p->rt_data.tchem.mass_fraction_HeI < -1e4)
+  if (p->rt_data.tchem.mass_fraction_HeI < -1e-4f)
     message("WARNING: Got negative HeI mass fraction?");
-  if (p->rt_data.tchem.mass_fraction_HeII < -1e4)
+  if (p->rt_data.tchem.mass_fraction_HeII < -1e-4f)
     message("WARNING: Got negative HeII mass fraction?");
-  if (p->rt_data.tchem.mass_fraction_HeIII < -1e4)
+  if (p->rt_data.tchem.mass_fraction_HeIII < -1e-4f)
     message("WARNING: Got negative HeIII mass fraction?");
 #endif
 

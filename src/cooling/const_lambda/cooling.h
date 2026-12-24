@@ -231,10 +231,10 @@ __attribute__((always_inline)) INLINE static float cooling_timestep(
   const double cooling_du_dt_cgs =
       cooling_rate_cgs(cosmo, hydro_props, cooling, p);
 
-  /* Convert to internal units */
-  const float cooling_du_dt = cooling_du_dt_cgs *
-                              cooling->conv_factor_energy_rate_from_cgs /
-                              cosmo->a_factor_internal_energy;
+  /* Convert physical cooling rate to internal units (no a-factor: both
+   * internal_energy and cooling_du_dt are physical here). */
+  const float cooling_du_dt =
+      cooling_du_dt_cgs * cooling->conv_factor_energy_rate_from_cgs;
 
   /* If we are close to (or below) the limit, we ignore the condition */
   if (u < 1.01f * hydro_props->minimal_internal_energy || cooling_du_dt == 0.f)

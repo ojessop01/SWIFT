@@ -287,6 +287,9 @@ void read_cooling_header(const char *fname,
   status = H5Dclose(dataset);
   if (status < 0) error("error closing cooling dataset");
 
+  status = H5Fclose(tempfile_id);
+  if (status < 0) error("error closing file");
+
   /* Convert to temperature, density and internal energy arrays to log10 */
   for (int i = 0; i < N_Temp; i++) {
     cooling->Temp[i] = log10(cooling->Temp[i]);

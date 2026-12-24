@@ -30,6 +30,7 @@
 #include <fenv.h>
 #include <float.h>
 #include <math.h>
+#include <string.h>
 
 /* The grackle library itself */
 #include <grackle.h>
@@ -230,17 +231,12 @@ void cooling_first_init_part(const struct phys_const *phys_const,
 
   /* Compute nH (formally divided by the gas density and assuming the proton
    * mass to be one) */
-  double nH = 1.0;
-  if (grackle_data != NULL) {
-    nH = grackle_data->HydrogenFractionByMass;
-  }
+  const double nH = cooling->chemistry_data.HydrogenFractionByMass;
 
   /* Compute nHe (formally divided by the gas density and assuming the proton
    * mass to be one) */
-  double nHe = 0.0;
-  if (grackle_data != NULL) {
-    nHe = (1.f - grackle_data->HydrogenFractionByMass) / 4.f;
-  }
+  const double nHe =
+      (1. - cooling->chemistry_data.HydrogenFractionByMass) / 4.;
 
   /* Electron density */
   double ne = zero;
@@ -349,10 +345,9 @@ void cooling_first_init_part(const struct phys_const *phys_const,
     double nDI = nH * cooling->initial_nDI_to_nH_ratio;
     xp->cooling_data.DI_frac = nDI * 2.f;
   } else {
-    if (grackle_data != NULL) {
-      xp->cooling_data.DI_frac = grackle_data->DeuteriumToHydrogenRatio *
-                                 grackle_data->HydrogenFractionByMass;
-    }
+    xp->cooling_data.DI_frac =
+        cooling->chemistry_data.DeuteriumToHydrogenRatio *
+        cooling->chemistry_data.HydrogenFractionByMass;
   }
 
   Xtot += xp->cooling_data.DI_frac;
@@ -774,12 +769,16 @@ void cooling_copy_to_grackle(grackle_field_data *data, const struct part *p,
     gr_float *volumetric_heating_rate = (gr_float *)malloc(sizeof(gr_float));
     *volumetric_heating_rate = cooling->volumetric_heating_rates;
     data->volumetric_heating_rate = volumetric_heating_rate;
+  } else {
+    data->volumetric_heating_rate = NULL;
   }
 
   if (cooling->chemistry_data.use_specific_heating_rate) {
     gr_float *specific_heating_rate = (gr_float *)malloc(sizeof(gr_float));
     *specific_heating_rate = cooling->specific_heating_rates;
     data->specific_heating_rate = specific_heating_rate;
+  } else {
+    data->specific_heating_rate = NULL;
   }
 
   if (cooling->chemistry_data.use_radiative_transfer) {
@@ -830,8 +829,6 @@ void cooling_copy_to_grackle(grackle_field_data *data, const struct part *p,
     data->RT_H2_dissociation_rate = RT_H2_dissociation_rate;
 
   } else {
-    data->volumetric_heating_rate = NULL;
-    data->specific_heating_rate = NULL;
     data->RT_heating_rate = NULL;
     data->RT_HI_ionization_rate = NULL;
     data->RT_HeI_ionization_rate = NULL;
@@ -937,6 +934,7 @@ gr_float cooling_new_energy(const struct phys_const *phys_const,
 
   /* initialize data */
   grackle_field_data data;
+  memset(&data, 0, sizeof(grackle_field_data));
 
   /* set values */
   /* grid */
@@ -1014,6 +1012,7 @@ gr_float cooling_time(const struct phys_const *phys_const,
 
   /* initialize data */
   grackle_field_data data;
+  memset(&data, 0, sizeof(grackle_field_data));
   chemistry_data chemistry_grackle = cooling->chemistry_data;
   chemistry_data_storage rates_grackle = cooling->chemistry_rates;
 
@@ -1023,6 +1022,7 @@ gr_float cooling_time(const struct phys_const *phys_const,
   int grid_start[GRACKLE_RANK] = {0, 0, 0};
   int grid_end[GRACKLE_RANK] = {GRACKLE_NPART - 1, 0, 0};
 
+  data.grid_dx = 0.;
   data.grid_rank = GRACKLE_RANK;
   data.grid_dimension = grid_dimension;
   data.grid_start = grid_start;
@@ -1227,7 +1227,7 @@ float cooling_get_temperature(const struct phys_const *phys_const,
  * @param p #part data.
  * @param xp Pointer to the #xpart data.
  */
-double Cooling_get_ycompton(const struct phys_const *phys_const,
+double cooling_get_ycompton(const struct phys_const *phys_const,
                             const struct hydro_props *hydro_props,
                             const struct unit_system *us,
                             const struct cosmology *cosmo,
@@ -1269,7 +1269,7 @@ float cooling_timestep(const struct cooling_function_data *cooling,
  */
 void cooling_split_part(struct part *p, struct xpart *xp, double n) {
 
-  error("Loic: to be implemented");
+  xp->cooling_data.radiated_energy /= n;
 }
 
 /**
@@ -1492,7 +1492,7 @@ double cooling_get_physical_density(
 #endif
   /* Maximal density cooling is defined */
   if (cooling_max_density > 0.0) {
-    return fminf(part_density, cooling_max_density);
+    return fmin(part_density, cooling_max_density);
   }
   /* else ( if cooling_max_density <= 0) we do not want to use a density
      threshold, then return the part density. */
