@@ -40,7 +40,8 @@ TESTS = testGreetings testMaths testReading.sh testKernel testKernelAccuracy \
         testAtomic testGravitySpeed testMeshGravityRebuildCheck testNeutrinoCosmology.sh \
         testNeutrinoFermiDirac \
         testLog testDistance testTimeline testSymmetricMatrix testHydroLinearGradients \
-        testSymmetry testFuseConservation testFusePrepareForce testSortShiftBound testCompression
+        testSymmetry testFuseConservation testFusePrepareForce testSortShiftBound testCompression \
+        testParserArgparseFixes
 
 # List of test programs to compile
 check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGrav \
@@ -56,7 +57,8 @@ check_PROGRAMS = testGreetings testReading testTimeIntegration testKernelLongGra
 		 testHashmap testAtomic testHydroMPIrules testGravitySpeed testMeshGravityRebuildCheck \
 		 testNeutrinoCosmology \
 		 testNeutrinoFermiDirac testLog testTimeline testSymmetricMatrix \
-		 testHydroLinearGradients testFuseConservation testFusePrepareForce testSortShiftBound testCompression
+		 testHydroLinearGradients testFuseConservation testFusePrepareForce testSortShiftBound testCompression \
+		 testParserArgparseFixes
 
 # Rebuild tests when SWIFT is updated.
 $(check_PROGRAMS): ../src/.libs/libswiftsim.a
@@ -125,6 +127,10 @@ testPeriodicBC_SOURCES = testPeriodicBC.c
 test125cells_SOURCES = test125cells.c
 
 testParser_SOURCES = testParser.c
+
+testParserArgparseFixes_SOURCES = testParserArgparseFixes.c
+testParserArgparseFixes_CFLAGS = $(AM_CFLAGS) -I$(top_srcdir)/argparse
+testParserArgparseFixes_LDADD = ../argparse/libargparse.la
 
 testKernel_SOURCES = testKernel.c
 
