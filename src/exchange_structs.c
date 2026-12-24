@@ -46,11 +46,15 @@ void exchange_structs(size_t *nr_send, void *sendbuf, size_t *nr_recv,
 
   /* Determine rank, number of ranks */
   int nr_nodes, nodeID;
-  MPI_Comm_size(MPI_COMM_WORLD, &nr_nodes);
-  MPI_Comm_rank(MPI_COMM_WORLD, &nodeID);
+  int res;
+  if ((res = MPI_Comm_size(MPI_COMM_WORLD, &nr_nodes)) != MPI_SUCCESS)
+    mpi_error(res, "Failed to get MPI communicator size.");
+  if ((res = MPI_Comm_rank(MPI_COMM_WORLD, &nodeID)) != MPI_SUCCESS)
+    mpi_error(res, "Failed to get MPI rank.");
 
   /* Compute send offsets */
   size_t *send_offset = (size_t *)malloc(nr_nodes * sizeof(size_t));
+  if (send_offset == NULL) error("Failed to allocate send_offset buffer.");
   send_offset[0] = 0;
   for (int i = 1; i < nr_nodes; i += 1) {
     send_offset[i] = send_offset[i - 1] + nr_send[i - 1];
@@ -58,6 +62,7 @@ void exchange_structs(size_t *nr_send, void *sendbuf, size_t *nr_recv,
 
   /* Compute receive offsets */
   size_t *recv_offset = (size_t *)malloc(nr_nodes * sizeof(size_t));
+  if (recv_offset == NULL) error("Failed to allocate recv_offset buffer.");
   recv_offset[0] = 0;
   for (int i = 1; i < nr_nodes; i += 1) {
     recv_offset[i] = recv_offset[i - 1] + nr_recv[i - 1];
@@ -66,6 +71,7 @@ void exchange_structs(size_t *nr_send, void *sendbuf, size_t *nr_recv,
   /* Allocate request objects (one send and receive per node) */
   MPI_Request *request =
       (MPI_Request *)malloc(2 * sizeof(MPI_Request) * nr_nodes);
+  if (request == NULL) error("Failed to allocate MPI request buffer.");
 
   /* Make type to communicate the struct */
   MPI_Datatype value_mpi_type;
@@ -87,9 +93,11 @@ void exchange_structs(size_t *nr_send, void *sendbuf, size_t *nr_recv,
       if (nr_send[i] > INT_MAX)
         error("exchange_structs() fails if nr_send > INT_MAX!");
 
-      char *buf = (char *)sendbuf;
-      MPI_Isend(&(buf[send_offset[i] * element_size]), (int)nr_send[i],
-                value_mpi_type, i, 0, MPI_COMM_WORLD, &(request[i]));
+      char *sbuf = (char *)sendbuf;
+      res = MPI_Isend(&(sbuf[send_offset[i] * element_size]), (int)nr_send[i],
+                      value_mpi_type, i, 0, MPI_COMM_WORLD, &(request[i]));
+      if (res != MPI_SUCCESS)
+        mpi_error(res, "Failed to isend structs to node %i.", i);
     } else {
       request[i] = MPI_REQUEST_NULL;
     }
@@ -103,19 +111,25 @@ void exchange_structs(size_t *nr_send, void *sendbuf, size_t *nr_recv,
       if (nr_recv[i] > INT_MAX)
         error("exchange_structs() fails if nr_recv > INT_MAX!");
 
-      char *buf = (char *)recvbuf;
-      MPI_Irecv(&(buf[recv_offset[i] * element_size]), (int)nr_recv[i],
-                value_mpi_type, i, 0, MPI_COMM_WORLD, &(request[i + nr_nodes]));
+      char *rbuf = (char *)recvbuf;
+      res = MPI_Irecv(&(rbuf[recv_offset[i] * element_size]), (int)nr_recv[i],
+                      value_mpi_type, i, 0, MPI_COMM_WORLD,
+                      &(request[i + nr_nodes]));
+      if (res != MPI_SUCCESS)
+        mpi_error(res, "Failed to irecv structs from node %i.", i);
     } else {
       request[i + nr_nodes] = MPI_REQUEST_NULL;
     }
   }
 
   /* Wait for everything to complete */
-  MPI_Waitall(2 * nr_nodes, request, MPI_STATUSES_IGNORE);
+  if ((res = MPI_Waitall(2 * nr_nodes, request, MPI_STATUSES_IGNORE)) !=
+      MPI_SUCCESS)
+    mpi_error(res, "Failed during waitall exchanging structs.");
 
   /* Done with the MPI type */
-  MPI_Type_free(&value_mpi_type);
+  if ((res = MPI_Type_free(&value_mpi_type)) != MPI_SUCCESS)
+    mpi_error(res, "Failed to free MPI datatype.");
 
   /* Tidy up */
   free(recv_offset);

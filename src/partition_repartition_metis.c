@@ -195,7 +195,13 @@ static void partition_gather_weights(void *map_data, int num_elements,
                * can overflow int, so take care. */
               int dti = num_time_bins - get_time_bin(ci->hydro.ti_end_min);
               int dtj = num_time_bins - get_time_bin(cj->hydro.ti_end_min);
-              double dt = (double)(1 << dti) + (double)(1 << dtj);
+              /* Clamp bin difference to [0, 62] and shift 1ULL to avoid signed
+               * 32-bit shift UB when num_time_bins > 31. */
+              if (dti < 0) dti = 0;
+              if (dti > 62) dti = 62;
+              if (dtj < 0) dtj = 0;
+              if (dtj > 62) dtj = 62;
+              double dt = (double)(1ULL << dti) + (double)(1ULL << dtj);
               atomic_add_d(&weights_e[ik], dt);
               atomic_add_d(&weights_e[jk], dt);
 
@@ -239,8 +245,9 @@ static void repart_edge_metis(int vweights, int eweights, int timebins,
   /* Allocate and compute edge info once */
   int *cell_edge_offsets = (int *)malloc(sizeof(int) * (nr_cells + 1));
   if (cell_edge_offsets == NULL) error("Failed to allocate cell_edge_offsets");
-  int nadjcny =
-      partition_count_edges(s, 1 /* periodic */, 0, cell_edge_offsets);
+  /* Use s->periodic (matching partition_pick_{par,}metis) so non-periodic
+   * runs do not allocate and leave trailing adjncy entries uninitialised. */
+  int nadjcny = partition_count_edges(s, s->periodic, 0, cell_edge_offsets);
 
   /* Allocate and fill the adjncy indexing array defining the graph of
    * cells. */
@@ -255,7 +262,7 @@ static void repart_edge_metis(int vweights, int eweights, int timebins,
 
   int nadjcny_check = 0;
   int nxadj = 0;
-  partition_graph_init(s, 1 /* periodic */, inds, &nadjcny_check, xadj, &nxadj,
+  partition_graph_init(s, s->periodic, inds, &nadjcny_check, xadj, &nxadj,
                        cell_edge_offsets);
 
   /* Allocate and init weights. */
@@ -384,15 +391,21 @@ static void repart_edge_metis(int vweights, int eweights, int timebins,
 
   /* Balance edges and vertices when the edge weights are timebins, as these
    * have no reason to have equivalent scales, we use an equipartition. */
-  if (timebins && eweights) {
+  /* Require both vertex and edge weights and guard zero sums before
+   * rescaling. */
+  if (timebins && vweights && eweights) {
 
     /* Make sums the same. */
     if (vsum > esum) {
-      escale = vsum / esum;
-      for (int k = 0; k < nadjcny; k++) weights_e[k] *= escale;
+      if (esum > 0.0) {
+        escale = vsum / esum;
+        for (int k = 0; k < nadjcny; k++) weights_e[k] *= escale;
+      }
     } else {
-      vscale = esum / vsum;
-      for (int k = 0; k < nr_cells; k++) weights_v[k] *= vscale;
+      if (vsum > 0.0) {
+        vscale = esum / vsum;
+        for (int k = 0; k < nr_cells; k++) weights_v[k] *= vscale;
+      }
     }
   }
 
@@ -529,6 +542,8 @@ static void repart_memory_metis(struct repartition *repartition, int nodeID,
   /* Allocate and compute edge info once */
   int *cell_edge_offsets = (int *)malloc(sizeof(int) * (s->nr_cells + 1));
   if (cell_edge_offsets == NULL) error("Failed to allocate cell_edge_offsets");
+  /* Use s->periodic (matching partition_pick_{par,}metis) so non-periodic
+   * runs do not allocate and leave trailing adjncy entries uninitialised. */
   int nadjcny = partition_count_edges(s, s->periodic, 0, cell_edge_offsets);
 
   /* Add the volume weights as a second balance constraint, if requested.
@@ -576,6 +591,7 @@ static void repart_memory_metis(struct repartition *repartition, int nodeID,
   /* Clean up edge info */
   free(cell_edge_offsets);
   if (ncon == 2) free(vertexw);
+  free(weights);
 
   /* Check that all cells have good values. All nodes have same copy, so just
    * check on one. */

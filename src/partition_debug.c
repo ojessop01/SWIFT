@@ -51,12 +51,16 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
                              double *ref_weights_v, double *ref_weights_e) {
 
   idx_t *inds = mydata->inds;
+  idx_t *xadj = mydata->xadj;
   int eweights = mydata->eweights;
   int nodeID = mydata->nodeID;
   int nr_cells = mydata->nr_cells;
   int timebins = mydata->timebins;
   int vweights = mydata->vweights;
   int use_ticks = mydata->use_ticks;
+  /* Use the actual CSR edge count (xadj[nr_cells]) rather than hardcoded
+   * 26 * nr_cells so non-periodic graphs are handled without OOB access. */
+  int nadjcny = xadj[nr_cells];
 
   struct cell *cells = mydata->cells;
 
@@ -69,9 +73,9 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
     bzero(weights_v, sizeof(double) * nr_cells);
   }
   if (eweights) {
-    if ((weights_e = (double *)malloc(sizeof(double) * 26 * nr_cells)) == NULL)
+    if ((weights_e = (double *)malloc(sizeof(double) * nadjcny)) == NULL)
       error("Failed to allocate edge weights arrays.");
-    bzero(weights_e, sizeof(double) * 26 * nr_cells);
+    bzero(weights_e, sizeof(double) * nadjcny);
   }
 
   /* Loop over the tasks... */
@@ -169,7 +173,7 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
            * not be neighbours, in that case we ignore any edge weight for that
            * pair. */
           int ik = -1;
-          for (int k = 26 * cid; k < 26 * nr_cells; k++) {
+          for (int k = xadj[cid]; k < xadj[cid + 1]; k++) {
             if (inds[k] == cjd) {
               ik = k;
               break;
@@ -178,7 +182,7 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
 
           /* cj */
           int jk = -1;
-          for (int k = 26 * cjd; k < 26 * nr_cells; k++) {
+          for (int k = xadj[cjd]; k < xadj[cjd + 1]; k++) {
             if (inds[k] == cid) {
               jk = k;
               break;
@@ -195,7 +199,13 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
                * can overflow int, so take care. */
               int dti = num_time_bins - get_time_bin(ci->hydro.ti_end_min);
               int dtj = num_time_bins - get_time_bin(cj->hydro.ti_end_min);
-              double dt = (double)(1 << dti) + (double)(1 << dtj);
+              /* Clamp bin difference to [0, 62] and use 64-bit unsigned shift
+               * (num_time_bins can exceed 31). */
+              if (dti < 0) dti = 0;
+              if (dti > 62) dti = 62;
+              if (dtj < 0) dtj = 0;
+              if (dtj > 62) dtj = 62;
+              double dt = (double)(1ULL << dti) + (double)(1ULL << dtj);
               weights_e[ik] += dt;
               weights_e[jk] += dt;
 
@@ -232,7 +242,7 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
     refsum = 0.0;
     sum = 0.0;
     if (ref_weights_e == NULL) error("edge partition weights are inconsistent");
-    for (int k = 0; k < 26 * nr_cells; k++) {
+    for (int k = 0; k < nadjcny; k++) {
       refsum += ref_weights_e[k];
       sum += weights_e[k];
     }
@@ -241,6 +251,9 @@ void partition_check_weights(struct task *tasks, int nr_tasks,
     }
   }
   if (engine_rank == 0) message("partition weights checked successfully");
+
+  if (vweights) free(weights_v);
+  if (eweights) free(weights_e);
 }
 #endif
 #endif

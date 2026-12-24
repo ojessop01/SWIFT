@@ -58,6 +58,7 @@
 #include "debug.h"
 #include "engine.h"
 #include "error.h"
+#include "minmax.h"
 #include "partition.h"
 #include "restart.h"
 #include "space.h"
@@ -753,10 +754,14 @@ int partition_space_to_space(double *oldh, double *oldcdim, int *oldnodeIDs,
     for (int j = 0; j < s->cdim[1]; j++) {
       for (int k = 0; k < s->cdim[2]; k++) {
 
-        /* Scale indices to old cell space. */
-        const int ii = rint(i * s->iwidth[0] * oldh[0]);
-        const int jj = rint(j * s->iwidth[1] * oldh[1]);
-        const int kk = rint(k * s->iwidth[2] * oldh[2]);
+        /* Map each new cell centre ((i + 0.5) * width_new) into the old grid
+         * (oldh = width_old), clamping to [0, oldcdim - 1]. */
+        const int ii =
+            min((int)((i + 0.5) * s->width[0] / oldh[0]), (int)oldcdim[0] - 1);
+        const int jj =
+            min((int)((j + 0.5) * s->width[1] / oldh[1]), (int)oldcdim[1] - 1);
+        const int kk =
+            min((int)((k + 0.5) * s->width[2] / oldh[2]), (int)oldcdim[2] - 1);
 
         const int cid = cell_getid(s->cdim, i, j, k);
         const int oldcid = cell_getid(oldcdim, ii, jj, kk);

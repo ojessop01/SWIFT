@@ -210,9 +210,21 @@ int engine_dump_restarts(struct engine *e, const int drifted_all,
                          const int force) {
 
   /* Are any of the conditions to fully stop a run met? */
-  const int end_run_time = e->runtime > e->restart_max_hours_runtime;
-  const int stop_file = (e->step % e->restart_stop_steps == 0 &&
-                         restart_stop_now(e->restart_dir, 0));
+  int end_run_time = e->runtime > e->restart_max_hours_runtime;
+  int stop_file = 0;
+  if (e->nodeID == 0 && e->step % e->restart_stop_steps == 0) {
+    stop_file = restart_stop_now(e->restart_dir, 0);
+  }
+
+#ifdef WITH_MPI
+  /* Synchronize stop conditions from rank 0 so all ranks agree on exiting. */
+  int stop_flags[2] = {end_run_time, stop_file};
+  const int res = MPI_Bcast(stop_flags, 2, MPI_INT, 0, MPI_COMM_WORLD);
+  if (res != MPI_SUCCESS)
+    mpi_error(res, "Failed to broadcast restart stop flags.");
+  end_run_time = stop_flags[0];
+  stop_file = stop_flags[1];
+#endif
 
   /* Exit run when told to */
   const int exit_run = (end_run_time || stop_file);
