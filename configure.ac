@@ -623,7 +623,7 @@ if test "$enable_opt" = "yes" ; then
    elif test "$ax_cv_c_compiler_vendor" = "gnu"; then
       if test "$gcc_handles_avx512" = "yes"; then
          case "$ax_cv_gcc_archflag" in
-	    *skylake-avx512*)
+	    *skylake-avx512*|*znver[[4-9]]*)
                GRAVITY_CFLAGS="$GRAVITY_CFLAGS -mprefer-vector-width=512"
 	       ;;
 	    *)
@@ -662,6 +662,20 @@ if test "$enable_opt" = "yes" ; then
        if test "$ax_cv_c_compiler_vendor" != "intel"; then
            CFLAGS="$CFLAGS $SIMD_FLAGS"
        fi
+   fi
+
+   # On AVX-512 hosts built with -march=native, GCC defaults to 256-bit
+   # vectors on Skylake/Zen 4; request 512-bit vectors for libgrav when
+   # AVX-512 was detected by AX_EXT.
+   if test "$ax_cv_c_compiler_vendor" = "gnu" -a "$gcc_handles_avx512" = "yes"; then
+      case "$SIMD_FLAGS" in
+         *avx512*)
+            case "$GRAVITY_CFLAGS" in
+               *-mprefer-vector-width=*) ;;
+               *) GRAVITY_CFLAGS="$GRAVITY_CFLAGS -mprefer-vector-width=512" ;;
+            esac
+            ;;
+      esac
    fi
 
    if test "$enable_vec" = "no"; then
