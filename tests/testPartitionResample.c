@@ -21,8 +21,8 @@
  * @file testPartitionResample.c
  *
  * @brief Checks that partition_space_to_space() assigns the new top-level cells
- * to the rank owning the old cell at the same position, both when the grid is
- * refined and when it is coarsened.
+ * to the rank owning the old cell at the same position when the grid gets
+ * coarser. The grid is never refined during a run.
  */
 
 /* Config parameters. */
@@ -114,8 +114,7 @@ int main(int argc, char *argv[]) {
   if (test_resample(8, 8)) failed = 1;
   if (test_resample(16, 8)) failed = 1;
   if (test_resample(12, 8)) failed = 1;
-  if (test_resample(8, 12)) failed = 1;
-  if (test_resample(8, 16)) failed = 1;
+  if (test_resample(16, 14)) failed = 1;
 
   MPI_Finalize();
   return failed;
