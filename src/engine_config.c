@@ -1043,9 +1043,15 @@ void engine_config(int restart, int fof, struct engine *e,
       int coreid = k % nr_affinity_cores;
       e->runners[k].cpuid = cpuid[coreid];
 
-      if (nr_queues < e->nr_threads)
-        e->runners[k].qid = cpuid[coreid] * nr_queues / nr_affinity_cores;
-      else
+      if (nr_queues < e->nr_threads) {
+
+        /* Position of this core among the ones we are allowed to use */
+        int rank = 0;
+        for (int i = 0; i < nr_affinity_cores; i++)
+          if (cpuid[i] < cpuid[coreid]) rank++;
+
+        e->runners[k].qid = rank * nr_queues / nr_affinity_cores;
+      } else
         e->runners[k].qid = k;
 
       /* Set the cpu mask to zero | e->id. */
