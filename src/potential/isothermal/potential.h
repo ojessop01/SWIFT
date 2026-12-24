@@ -25,6 +25,7 @@
 #include <config.h>
 
 /* Some standard headers. */
+#include <float.h>
 #include <math.h>
 
 /* Local includes. */
@@ -94,7 +95,10 @@ __attribute__((always_inline)) INLINE static float external_gravity_timestep(
   const float a_2 = g->a_grav[0] * g->a_grav[0] + g->a_grav[1] * g->a_grav[1] +
                     g->a_grav[2] * g->a_grav[2];
 
-  return potential->timestep_mult * sqrtf(a_2 / dota_2);
+  if (fabsf(dota_2) > 0.f)
+    return potential->timestep_mult * sqrtf(a_2 / dota_2);
+  else
+    return FLT_MAX;
 }
 
 /**c
@@ -116,7 +120,6 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
     double time, const struct external_potential *potential,
     const struct phys_const *const phys_const, struct gpart *g) {
 
-  const float G = phys_const->const_newton_G;
   const float dx = g->x[0] - potential->x[0];
   const float dy = g->x[1] - potential->x[1];
   const float dz = g->x[2] - potential->x[2];
@@ -125,8 +128,7 @@ __attribute__((always_inline)) INLINE static void external_gravity_acceleration(
   const float r2_plus_epsilon2_inv = 1.f / r2_plus_epsilon2;
 
   const float acc = -potential->vrot2_over_G * r2_plus_epsilon2_inv;
-  const float pot = -potential->vrot2_over_G * logf(sqrtf(r2_plus_epsilon2)) /
-                    (4. * M_PI * G);
+  const float pot = 0.5f * potential->vrot2_over_G * logf(r2_plus_epsilon2);
 
   g->a_grav[0] += acc * dx;
   g->a_grav[1] += acc * dy;

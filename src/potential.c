@@ -73,8 +73,11 @@ void potential_struct_dump(const struct external_potential *potential,
  * @param potential the struct
  * @param stream the file stream
  */
-void potential_struct_restore(const struct external_potential *potential,
+void potential_struct_restore(struct external_potential *potential,
                               FILE *stream) {
   restart_read_blocks((void *)potential, sizeof(struct external_potential), 1,
                       stream, NULL, "external potential");
+#ifdef EXTERNAL_POTENTIAL_AGAMA
+  potential_restore_backend(potential);
+#endif
 }

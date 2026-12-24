@@ -80,6 +80,39 @@ static INLINE double interp_table(const double *table, const double x,
 }
 
 /**
+ * @brief Returns the interpolated value from a table whose endpoints
+ * correspond to x_min (index 0) and x_max (index cosmology_table_length - 1).
+ *
+ * Uses linear interpolation.
+ *
+ * @param table The table of values to interpolate from (should be of length
+ * cosmology_table_length).
+ * @param x The value to interpolate at.
+ * @param x_min The minimum of the range of x.
+ * @param x_max The maximum of the range of x.
+ */
+static INLINE double interp_table_endpoints(const double *table, const double x,
+                                            const double x_min,
+                                            const double x_max) {
+
+  const double xx = ((x - x_min) / (x_max - x_min)) *
+                    ((double)(cosmology_table_length - 1));
+
+  /* Indicate that the whole array is aligned on boundaries */
+  swift_align_information(double, table, SWIFT_STRUCT_ALIGNMENT);
+
+  if (xx <= 0.)
+    return table[0];
+  else if (xx >= cosmology_table_length - 1)
+    return table[cosmology_table_length - 1];
+
+  const int i = (int)xx;
+  const int ii = min(cosmology_table_length - 2, i);
+
+  return table[ii] + (table[ii + 1] - table[ii]) * (xx - ii);
+}
+
+/**
  * @brief Invert a function y(a) which is tabulated at intervals in log(a)
  *
  * The function to invert must be monotonically increasing and is
@@ -584,16 +617,16 @@ void cosmology_init_neutrino_tables(struct cosmology *c) {
 
   const double pre_factor = 15. * pow(c->T_nu_0 * M_1_PI / c->T_CMB_0, 4);
   const double early_delta_a =
-      (c->log_a_long_mid - c->log_a_long_begin) / cosmology_table_length;
+      (c->log_a_long_mid - c->log_a_long_begin) / (cosmology_table_length - 1);
   const double late_delta_a =
-      (c->log_a_long_end - c->log_a_long_mid) / cosmology_table_length;
+      (c->log_a_long_end - c->log_a_long_mid) / (cosmology_table_length - 1);
 
   double result;
 
-  /* Fill the early neutrino density table between (a_long_begin, a_long_mid) */
+  /* Fill the early neutrino density table between [a_long_begin, a_long_mid] */
   for (int i = 0; i < cosmology_table_length; i++) {
     double O_nu = 0.;
-    double a = exp(c->log_a_long_begin + early_delta_a * (i + 1));
+    double a = exp(c->log_a_long_begin + early_delta_a * i);
 
     /* Integrate the FD distribtution for each species */
     for (int j = 0; j < c->N_nu; j++) {
@@ -605,10 +638,10 @@ void cosmology_init_neutrino_tables(struct cosmology *c) {
     c->neutrino_density_early_table[i] = O_nu;
   }
 
-  /* Fill the late neutrino density table between (a_long_mid, a_long_end) */
+  /* Fill the late neutrino density table between [a_long_mid, a_long_end] */
   for (int i = 0; i < cosmology_table_length; i++) {
     double O_nu = 0.;
-    double a = exp(c->log_a_long_mid + late_delta_a * (i + 1));
+    double a = exp(c->log_a_long_mid + late_delta_a * i);
 
     /* Integrate the FD distribtution for each species */
     for (int j = 0; j < c->N_nu; j++) {
@@ -749,8 +782,10 @@ void cosmology_init_tables(struct cosmology *c) {
                       GSL_INTEG_GAUSS61, space, &result, &abserr);
   c->time_interp_table_max = result;
 
-  /* Integrate the time \int_{0}^{1} dt */
-  gsl_integration_qag(&F, 0., 1, 0, 1.0e-13, GSL_workspace_size,
+  /* Integrate the time \int_{0}^{1} dt (1e-10 matches the other table
+   * integrals and avoids GSL roundoff aborts across piecewise-linear
+   * Omega_nu(a) knots). */
+  gsl_integration_qag(&F, 0., 1, 0, 1.0e-10, GSL_workspace_size,
                       GSL_INTEG_GAUSS61, space, &result, &abserr);
   c->universe_age_at_present_day = result;
 
@@ -1364,14 +1399,16 @@ double cosmology_get_neutrino_density(const struct cosmology *c, double a) {
 
   const double log_a = log(a);
 
+  /* Use endpoint-inclusive interpolation (unlike interp_table, which assumes
+   * f(x_min) == 0 and introduces zero-drop discontinuities for Omega_nu). */
   if (log_a < c->log_a_long_begin)
     return c->neutrino_density_early_table[0];
   else if (log_a < c->log_a_long_mid)
-    return interp_table(c->neutrino_density_early_table, log_a,
-                        c->log_a_long_begin, c->log_a_long_mid);
+    return interp_table_endpoints(c->neutrino_density_early_table, log_a,
+                                  c->log_a_long_begin, c->log_a_long_mid);
   else
-    return interp_table(c->neutrino_density_late_table, log_a,
-                        c->log_a_long_mid, c->log_a_long_end);
+    return interp_table_endpoints(c->neutrino_density_late_table, log_a,
+                                  c->log_a_long_mid, c->log_a_long_end);
 }
 
 /**
@@ -1494,11 +1531,25 @@ void cosmology_print(const struct cosmology *c) {
           c->N_nu, c->N_ur, c->N_eff);
   /* Print neutrino masses and degeneracies */
   if (c->N_nu > 0) {
-    char neutrino_mass_string[10 * c->N_nu];
-    char neutrino_deg_string[10 * c->N_nu];
+    /* Allow up to 16 chars per "%.2e  " entry (+ NUL) to avoid stack overflow. */
+    const size_t buf_size = 16 * (size_t)c->N_nu + 1;
+    char neutrino_mass_string[buf_size];
+    char neutrino_deg_string[buf_size];
+    size_t mass_offset = 0;
+    size_t deg_offset = 0;
+    neutrino_mass_string[0] = '\0';
+    neutrino_deg_string[0] = '\0';
     for (int i = 0; i < c->N_nu; i++) {
-      sprintf(neutrino_mass_string + i * 10, "%.2e  ", c->M_nu_eV[i]);
-      sprintf(neutrino_deg_string + i * 10, "%.2e  ", c->deg_nu[i]);
+      if (mass_offset < buf_size) {
+        const int n = snprintf(neutrino_mass_string + mass_offset,
+                               buf_size - mass_offset, "%.2e  ", c->M_nu_eV[i]);
+        if (n > 0) mass_offset += min((size_t)n, buf_size - mass_offset);
+      }
+      if (deg_offset < buf_size) {
+        const int n = snprintf(neutrino_deg_string + deg_offset,
+                               buf_size - deg_offset, "%.2e  ", c->deg_nu[i]);
+        if (n > 0) deg_offset += min((size_t)n, buf_size - deg_offset);
+      }
     }
     message("Neutrino masses: %seV", neutrino_mass_string);
     message("Neutrino degeneracies: %s", neutrino_deg_string);
