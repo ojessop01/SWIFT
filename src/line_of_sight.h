@@ -26,6 +26,7 @@
 
 /* Local includes. */
 #include "io_properties.h"
+#include "parser.h"
 
 /* Pre-declarations */
 struct engine;
@@ -112,7 +113,7 @@ struct los_props {
   double range_when_shooting_down_axis[3][2];
 
   /*! Base name for line of sight HDF5 files. */
-  char basename[200];
+  char basename[PARSER_MAX_LINE_SIZE];
 };
 
 void print_los_info(const struct line_of_sight *Los, const int i);

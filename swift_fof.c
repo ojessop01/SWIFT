@@ -70,6 +70,9 @@ struct cmdparams {
 static int handle_cmdparam(struct argparse *self,
                            const struct argparse_option *opt) {
   struct cmdparams *cmdps = (struct cmdparams *)opt->data;
+  if (cmdps->nparam >= PARSER_MAX_NO_OF_PARAMS)
+    error("Too many -P/--param arguments (maximum %d).",
+          PARSER_MAX_NO_OF_PARAMS);
   cmdps->param[cmdps->nparam] = *(char **)opt->value;
   cmdps->nparam++;
   return 1;
@@ -419,7 +422,7 @@ int main(int argc, char *argv[]) {
   }
 
   /* Read particles and space information from ICs */
-  char ICfileName[200] = "";
+  char ICfileName[PARSER_MAX_LINE_SIZE] = "";
   parser_get_param_string(params, "InitialConditions:file_name", ICfileName);
   const int periodic =
       parser_get_param_int(params, "InitialConditions:periodic");
@@ -516,7 +519,7 @@ int main(int argc, char *argv[]) {
 
   /* Get the total number of particles across all nodes. */
   long long N_total[swift_type_count + 1] = {0};
-  long long Nbaryons = Ngas + Nspart + Nbpart;
+  long long Nbaryons = Ngas + Nsink + Nspart + Nbpart;
 #if defined(WITH_MPI)
   long long N_long[swift_type_count + 1] = {0};
   N_long[swift_type_gas] = Ngas;
@@ -604,13 +607,15 @@ int main(int argc, char *argv[]) {
     pm_mesh_init_no_mesh(&mesh, s.dim);
   }
 
-  /* Also update the total counts (in case of changes due to replication) */
-  Nbaryons = s.nr_parts + s.nr_sparts + s.nr_bparts;
+  /* Also update the total counts (in case of changes due to replication;
+   * note space_init forbids replicate > 1 with background DM particles) */
+  Nbaryons = s.nr_parts + s.nr_sinks + s.nr_sparts + s.nr_bparts;
   Nnupart = s.nr_nuparts;
 #if defined(WITH_MPI)
   N_long[swift_type_gas] = s.nr_parts;
   N_long[swift_type_dark_matter] =
       s.nr_gparts - Ngpart_background - Nbaryons - Nnupart;
+  N_long[swift_type_dark_matter_background] = Ngpart_background;
   N_long[swift_type_count] = s.nr_gparts;
   N_long[swift_type_sink] = s.nr_sinks;
   N_long[swift_type_stars] = s.nr_sparts;
@@ -622,6 +627,7 @@ int main(int argc, char *argv[]) {
   N_total[swift_type_gas] = s.nr_parts;
   N_total[swift_type_dark_matter] =
       s.nr_gparts - Ngpart_background - Nbaryons - Nnupart;
+  N_total[swift_type_dark_matter_background] = Ngpart_background;
   N_total[swift_type_count] = s.nr_gparts;
   N_total[swift_type_sink] = s.nr_sinks;
   N_total[swift_type_stars] = s.nr_sparts;
@@ -758,10 +764,13 @@ int main(int argc, char *argv[]) {
   }
 #endif  // SWIFT_DEBUG_THREADPOOL
 
-  /* used parameters */
-  parser_write_params_to_file(params, "fof_used_parameters.yml", /*used=*/1);
-  /* unused parameters */
-  parser_write_params_to_file(params, "fof_unused_parameters.yml", /*used=*/0);
+  if (myrank == 0) {
+    /* used parameters */
+    parser_write_params_to_file(params, "fof_used_parameters.yml", /*used=*/1);
+    /* unused parameters */
+    parser_write_params_to_file(params, "fof_unused_parameters.yml",
+                                /*used=*/0);
+  }
 
   /* Dump memory use report */
 #ifdef SWIFT_MEMUSE_REPORTS

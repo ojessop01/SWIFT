@@ -21,6 +21,7 @@
 #include <config.h>
 
 /* Some standard headers. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -706,12 +707,13 @@ void healpix_smoothing_mapper(void *map_data, int num_elements,
             pix2vec_ring64(shell->nside, pix, pixel_vec);
 
             /* Find angle between this pixel centre and the particle.
-               Dot product may be a tiny bit greater than one due to rounding
+               Dot product may be slightly outside [-1, 1] due to rounding
                error */
             const double dp =
                 (pixel_vec[0] * part_vec[0] + pixel_vec[1] * part_vec[1] +
                  pixel_vec[2] * part_vec[2]);
-            const double angle = dp < 1.0 ? acos(dp) : 0.0;
+            const double angle =
+                dp >= 1.0 ? 0.0 : (dp <= -1.0 ? M_PI : acos(dp));
 
             /* Evaluate the kernel at this radius */
             total_weight +=
@@ -719,50 +721,71 @@ void healpix_smoothing_mapper(void *map_data, int num_elements,
           }
         }
 
-        /* Update the pixels */
-        for (int range_nr = 0; range_nr < nr_ranges; range_nr += 1) {
-          for (pixel_index_t pix = range[range_nr].first;
-               pix <= range[range_nr].last; pix += 1) {
+        if (total_weight > 0.0) {
+          /* Update the pixels */
+          for (int range_nr = 0; range_nr < nr_ranges; range_nr += 1) {
+            for (pixel_index_t pix = range[range_nr].first;
+                 pix <= range[range_nr].last; pix += 1) {
 
-            /* Check if this pixel is stored locally */
-            pixel_index_t global_pix = pix;
-            if ((global_pix >= local_pix_offset) &&
-                (global_pix < local_pix_offset + local_nr_pix)) {
+              /* Check if this pixel is stored locally */
+              pixel_index_t global_pix = pix;
+              if ((global_pix >= local_pix_offset) &&
+                  (global_pix < local_pix_offset + local_nr_pix)) {
 
-              /* Get vector at the centre of this pixel */
-              double pixel_vec[3];
-              pix2vec_ring64(shell->nside, pix, pixel_vec);
+                /* Get vector at the centre of this pixel */
+                double pixel_vec[3];
+                pix2vec_ring64(shell->nside, pix, pixel_vec);
 
-              /* Find angle between this pixel centre and the particle.
-                 Dot product may be a tiny bit greater than one due to rounding
-                 error */
-              const double dp =
-                  (pixel_vec[0] * part_vec[0] + pixel_vec[1] * part_vec[1] +
-                   pixel_vec[2] * part_vec[2]);
-              const double angle = dp < 1.0 ? acos(dp) : 0.0;
+                /* Find angle between this pixel centre and the particle.
+                   Dot product may be slightly outside [-1, 1] due to rounding
+                   error */
+                const double dp =
+                    (pixel_vec[0] * part_vec[0] + pixel_vec[1] * part_vec[1] +
+                     pixel_vec[2] * part_vec[2]);
+                const double angle =
+                    dp >= 1.0 ? 0.0 : (dp <= -1.0 ? M_PI : acos(dp));
 
-              /* Evaluate the kernel at this radius */
-              const double weight =
-                  projected_kernel_eval(kernel_table,
-                                        angle / smoothing_radius) /
-                  total_weight;
+                /* Evaluate the kernel at this radius */
+                const double weight =
+                    projected_kernel_eval(kernel_table,
+                                          angle / smoothing_radius) /
+                    total_weight;
 
-              /* Find local index of the pixel to update */
-              const pixel_index_t local_pix = global_pix - local_pix_offset;
+                /* Find local index of the pixel to update */
+                const pixel_index_t local_pix = global_pix - local_pix_offset;
 
-              /* Update the smoothed healpix maps */
-              for (int j = 0; j < part_type->nr_smoothed_maps; j += 1) {
-                const int map_index = part_type->map_index[j];
-                const double buffered_value = value[j].f;
-                const double fac_inv =
-                    shell->map[map_index].buffer_scale_factor_inv;
-                const double value_to_add = buffered_value * fac_inv;
-                atomic_add_d(&shell->map[map_index].data[local_pix],
-                             value_to_add * weight);
-              } /* Next smoothed map */
+                /* Update the smoothed healpix maps */
+                for (int j = 0; j < part_type->nr_smoothed_maps; j += 1) {
+                  const int map_index = part_type->map_index[j];
+                  const double buffered_value = value[j].f;
+                  const double fac_inv =
+                      shell->map[map_index].buffer_scale_factor_inv;
+                  const double value_to_add = buffered_value * fac_inv;
+                  atomic_add_d(&shell->map[map_index].data[local_pix],
+                               value_to_add * weight);
+                } /* Next smoothed map */
+              }
+            } /* Next pixel in this range */
+          } /* Next range of pixels */
+        } else {
+          /* No pixel centres received non-zero kernel weight: fall back to
+             depositing into the single pixel containing the particle */
+          const pixel_index_t global_pix =
+              angle_to_pixel(shell->nside, theta, phi);
+          if ((global_pix >= local_pix_offset) &&
+              (global_pix < local_pix_offset + local_nr_pix)) {
+            const pixel_index_t local_pix = global_pix - local_pix_offset;
+            for (int j = 0; j < part_type->nr_smoothed_maps; j += 1) {
+              const int map_index = part_type->map_index[j];
+              const double buffered_value = value[j].f;
+              const double fac_inv =
+                  shell->map[map_index].buffer_scale_factor_inv;
+              const double value_to_add = buffered_value * fac_inv;
+              atomic_add_d(&shell->map[map_index].data[local_pix],
+                           value_to_add);
             }
-          } /* Next pixel in this range */
-        } /* Next range of pixels */
+          }
+        }
 
         /* Free array of pixel ranges */
         free(range);
