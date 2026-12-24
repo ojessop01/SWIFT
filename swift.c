@@ -74,6 +74,9 @@ struct cmdparams {
 static int handle_cmdparam(struct argparse *self,
                            const struct argparse_option *opt) {
   struct cmdparams *cmdps = (struct cmdparams *)opt->data;
+  if (cmdps->nparam >= PARSER_MAX_NO_OF_PARAMS)
+    error("Too many command-line parameters (max %d).",
+          PARSER_MAX_NO_OF_PARAMS);
   cmdps->param[cmdps->nparam] = *(char **)opt->value;
   cmdps->nparam++;
   return 1;
@@ -124,6 +127,10 @@ int main(int argc, char *argv[]) {
   struct ic_info ics_metadata;
 
   int nr_nodes = 1, myrank = 0;
+
+  /* Zero-initialise engine and space structs before any early accesses. */
+  memset(&e, 0, sizeof(e));
+  memset(&s, 0, sizeof(s));
 
 #ifdef WITH_MPI
   /* Start by initializing MPI. */
@@ -456,10 +463,17 @@ int main(int argc, char *argv[]) {
   if (nr_pool_threads == -1) nr_pool_threads = nr_threads;
 
   /* Write output parameter file */
-  if (myrank == 0 && output_parameters_filename != NULL) {
-    io_write_output_field_parameter(output_parameters_filename, with_cosmology,
-                                    with_fof, with_structure_finding);
-    pretime_message("End of run.");
+  if (output_parameters_filename != NULL) {
+    if (myrank == 0) {
+      io_write_output_field_parameter(output_parameters_filename,
+                                      with_cosmology, with_fof,
+                                      with_structure_finding);
+      pretime_message("End of run.");
+    }
+#ifdef WITH_MPI
+    if ((res = MPI_Finalize()) != MPI_SUCCESS)
+      error("call to MPI_Finalize failed with error %i.", res);
+#endif
     return 0;
   }
 
@@ -1004,25 +1018,35 @@ int main(int argc, char *argv[]) {
     if (myrank == 0) {
 
       for (int i = 1; i < nr_nodes; i++) {
-        strcpy(restart_file, restart_files[i]);
-        MPI_Send(restart_file, 200, MPI_BYTE, i, 0, MPI_COMM_WORLD);
+        if (snprintf(restart_file, sizeof(restart_file), "%s",
+                     restart_files[i]) >= (int)sizeof(restart_file))
+          error("Restart file path '%s' exceeds maximum length (%zu).",
+                restart_files[i], sizeof(restart_file) - 1);
+        MPI_Send(restart_file, sizeof(restart_file), MPI_BYTE, i, 0,
+                 MPI_COMM_WORLD);
       }
 
       /* Keep local file. */
-      strcpy(restart_file, restart_files[0]);
+      if (snprintf(restart_file, sizeof(restart_file), "%s", restart_files[0]) >=
+          (int)sizeof(restart_file))
+        error("Restart file path '%s' exceeds maximum length (%zu).",
+              restart_files[0], sizeof(restart_file) - 1);
 
       /* Finished with the list. */
       restart_locate_free(restart_nfiles, restart_files);
 
     } else {
-      MPI_Recv(restart_file, 200, MPI_BYTE, 0, 0, MPI_COMM_WORLD,
-               MPI_STATUS_IGNORE);
+      MPI_Recv(restart_file, sizeof(restart_file), MPI_BYTE, 0, 0,
+               MPI_COMM_WORLD, MPI_STATUS_IGNORE);
     }
     if (verbose > 1) message("local restart file = %s", restart_file);
 #else
 
     /* Just one restart file. */
-    strcpy(restart_file, restart_files[0]);
+    if (snprintf(restart_file, sizeof(restart_file), "%s", restart_files[0]) >=
+        (int)sizeof(restart_file))
+      error("Restart file path '%s' exceeds maximum length (%zu).",
+            restart_files[0], sizeof(restart_file) - 1);
 
     /* Finished with the list. */
     restart_locate_free(1, restart_files);
@@ -1081,7 +1105,7 @@ int main(int argc, char *argv[]) {
 
     /* Prepare and verify the selection of outputs */
     io_prepare_output_fields(output_options, with_cosmology, with_fof,
-                             with_structure_finding, e.verbose);
+                             with_structure_finding, talking);
 
 #if defined(SWIFT_DEBUG_TASKS)
     task_create_name_files("task_labels");
@@ -1654,7 +1678,7 @@ int main(int argc, char *argv[]) {
 
 /* Initialise the table of Ewald corrections for the gravity checks */
 #ifdef SWIFT_GRAVITY_FORCE_CHECKS
-  if (s.periodic) gravity_exact_force_ewald_init(e.s->dim[0]);
+  if (e.s->periodic) gravity_exact_force_ewald_init(e.s->dim[0]);
 #endif
 
   if (!restart) {

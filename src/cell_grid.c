@@ -206,8 +206,8 @@ void cell_grid_set_pair_completeness(struct cell *restrict ci,
   if (cj == NULL) {
     /* Self: Here we just need to recurse to hit all the pairs of sub-cells */
     if (ci->split) {
-      /* recurse */
-      for (int k = 0; k < 7; k++) {
+      /* Recurse over all 8 octree progeny (indices 0..7). */
+      for (int k = 0; k < 8; k++) {
         if (ci->progeny[k] != NULL) {
           /* Self: Recurse for pairs of sub-cells of this sub-cell */
           cell_grid_set_pair_completeness(ci->progeny[k], NULL, 0, e);

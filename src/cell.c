@@ -47,6 +47,7 @@
 #include "cell.h"
 
 /* Local headers. */
+#include "active.h"
 #include "engine.h"
 #include "error.h"
 #include "multipole.h"
@@ -2047,11 +2048,16 @@ void cell_check_grav_mesh_pairs(struct cell *c, struct engine *e) {
 
   /* Check the same range used to create the gravity pair tasks. */
 #ifdef SWIFT_DEBUG_CHECKS
-  if (s->grav_P2P_search_delta_m == 0)
+  if (s->grav_P2P_search_delta_m[0] == 0 ||
+      s->grav_P2P_search_delta_m[1] == 0 || s->grav_P2P_search_delta_m[2] == 0)
     error("Gravity pair search range has not been set");
 #endif
-  const int delta_m = s->grav_P2P_search_delta_m;
-  const int delta_p = s->grav_P2P_search_delta_p;
+  const int delta_m[3] = {s->grav_P2P_search_delta_m[0],
+                          s->grav_P2P_search_delta_m[1],
+                          s->grav_P2P_search_delta_m[2]};
+  const int delta_p[3] = {s->grav_P2P_search_delta_p[0],
+                          s->grav_P2P_search_delta_p[1],
+                          s->grav_P2P_search_delta_p[2]};
 
   /* Get the cell index and integer indices in the top-level grid */
   const int cid = c - cells;
@@ -2067,9 +2073,9 @@ void cell_check_grav_mesh_pairs(struct cell *c, struct engine *e) {
   }
 
   /* Loop over every other cell within (Manhattan) range delta */
-  for (int ii = i - delta_m; ii <= i + delta_p; ii++) {
-    for (int jj = j - delta_m; jj <= j + delta_p; jj++) {
-      for (int kk = k - delta_m; kk <= k + delta_p; kk++) {
+  for (int ii = i - delta_m[0]; ii <= i + delta_p[0]; ii++) {
+    for (int jj = j - delta_m[1]; jj <= j + delta_p[1]; jj++) {
+      for (int kk = k - delta_m[2]; kk <= k + delta_p[2]; kk++) {
 
         /* Apply periodic BC */
         const int iii = (ii + cdim[0]) % cdim[0];
@@ -2080,8 +2086,30 @@ void cell_check_grav_mesh_pairs(struct cell *c, struct engine *e) {
         const int cjd = cell_getid(cdim, iii, jjj, kkk);
         struct cell *cj = &cells[cjd];
 
-        /* Avoid duplicates, empty cells */
-        if (cid >= cjd || cj->grav.count == 0) continue;
+        /* Skip self, empty cells and completely foreign pairs */
+        if (cid == cjd || cj->grav.count == 0 ||
+            (c->nodeID != e->nodeID && cj->nodeID != e->nodeID))
+          continue;
+
+        /* Avoid duplicates only when cj is also checked on this rank */
+        if (cid > cjd && cj->nodeID == e->nodeID && cell_has_tasks(cj) &&
+            cell_get_flag(cj, cell_flag_has_tasks) &&
+            cell_is_active_gravity(cj, e))
+          continue;
+
+        /* If the top-level pair could use the mesh at rebuild, check whether
+         * it still can and skip recursion (no pair task was created). */
+        if (cell_can_use_mesh(e, c, cj)) {
+          cell_drift_multipole_if_needed(c, e);
+          cell_drift_multipole_if_needed(cj, e);
+          if (cell_cant_use_mesh_anymore(e, c, cj)) {
+            atomic_inc(&e->forcerebuild);
+            message(
+                "Pair interaction triggers a rebuild due to mesh pair failure");
+            return;
+          }
+          continue;
+        }
 
         /* Check this pair recursively */
         if (cell_check_grav_mesh_pairs_recursive(c, cj, e)) {
