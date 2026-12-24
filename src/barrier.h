@@ -70,10 +70,13 @@ typedef struct {
   pthread_cond_t condition;
 
   /*! Total number of threads */
-  int limit;
+  unsigned int limit;
 
   /*! Number of threads that reached the barrier */
-  int count;
+  unsigned int count;
+
+  /*! Barrier phase / generation counter */
+  unsigned int generation;
 
 } swift_barrier_t;
 
@@ -86,6 +89,8 @@ typedef struct {
  */
 static INLINE int swift_barrier_init(swift_barrier_t *barrier, void *unused,
                                      unsigned int count) {
+  (void)unused;
+
   /* Initialise the mutex */
   if (pthread_mutex_init(&barrier->mutex, 0) != 0)
     error("Error initializing the barrier mutex");
@@ -96,6 +101,7 @@ static INLINE int swift_barrier_init(swift_barrier_t *barrier, void *unused,
 
   barrier->limit = count;
   barrier->count = 0;
+  barrier->generation = 0;
 
   /* All is good */
   return 0;
@@ -115,14 +121,20 @@ static INLINE int swift_barrier_wait(swift_barrier_t *barrier) {
   /* Start by locking the barrier */
   pthread_mutex_lock(&barrier->mutex);
 
-  /* One more thread has gone home*/
+  /* Record the current barrier generation before waiting */
+  const unsigned int gen = barrier->generation;
+
+  /* One more thread has gone home */
   barrier->count++;
 
   /* Are threads still running? */
   if (barrier->count < barrier->limit) {
 
-    /* We need to make the thread wait until everyone is back */
-    pthread_cond_wait(&barrier->condition, &(barrier->mutex));
+    /* Wait until the last thread advances the generation (guards against
+     * spurious wakeups and back-to-back barrier reuse). */
+    while (gen == barrier->generation) {
+      pthread_cond_wait(&barrier->condition, &(barrier->mutex));
+    }
 
     /* Release the mutex */
     pthread_mutex_unlock(&barrier->mutex);
@@ -132,11 +144,12 @@ static INLINE int swift_barrier_wait(swift_barrier_t *barrier) {
 
   } else { /* Everybody is home */
 
+    /* Re-initialize the barrier and advance the generation */
+    barrier->count = 0;
+    barrier->generation++;
+
     /* Open the barrier (i.e. release the threads blocked in the while loop) */
     pthread_cond_broadcast(&barrier->condition);
-
-    /* Re-initialize the barrier */
-    barrier->count = 0;
 
     /* Release the mutex */
     pthread_mutex_unlock(&barrier->mutex);

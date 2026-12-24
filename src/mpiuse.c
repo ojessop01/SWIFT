@@ -42,6 +42,7 @@
 #include "engine.h"
 #include "error.h"
 #include "memuse_rnodes.h"
+#include "swift_intrinsics.h"
 
 /* The initial size and increment of the log entries buffer. */
 #define MPIUSE_INITLOG 1000000
@@ -108,33 +109,39 @@ static void mpiuse_log_reallocate(size_t ind) {
   if (ind == 0) {
 
     /* Need to perform initialization. Be generous. */
-    if ((mpiuse_log = (struct mpiuse_log_entry *)malloc(
+    struct mpiuse_log_entry *new_log;
+    if ((new_log = (struct mpiuse_log_entry *)malloc(
              sizeof(struct mpiuse_log_entry) * MPIUSE_INITLOG)) == NULL)
       error("Failed to allocate MPI use log.");
 
-    /* Last action. */
-    mpiuse_log_size = MPIUSE_INITLOG;
+    /* Publish the initial buffer and size with release semantics. */
+    __atomic_store_n(&mpiuse_log, new_log, __ATOMIC_RELEASE);
+    __atomic_store_n(&mpiuse_log_size, (size_t)MPIUSE_INITLOG,
+                     __ATOMIC_RELEASE);
 
   } else {
+    const size_t old_size =
+        __atomic_load_n(&mpiuse_log_size, __ATOMIC_ACQUIRE);
+    const size_t new_size = old_size + MPIUSE_INITLOG;
     struct mpiuse_log_entry *new_log;
     if ((new_log = (struct mpiuse_log_entry *)malloc(
-             sizeof(struct mpiuse_log_entry) *
-             (mpiuse_log_size + MPIUSE_INITLOG))) == NULL)
+             sizeof(struct mpiuse_log_entry) * new_size)) == NULL)
       error("Failed to re-allocate MPI use log.");
 
     /* Wait for all writes to the old buffer to complete. */
-    while (mpiuse_log_done < mpiuse_log_size) {
-      /* Nothing to do here */
+    while (__atomic_load_n(&mpiuse_log_done, __ATOMIC_ACQUIRE) < old_size) {
+      cpu_relax();
     }
 
     /* Copy to new buffer. */
-    memcpy(new_log, mpiuse_log,
-           sizeof(struct mpiuse_log_entry) * mpiuse_log_size);
-    free(mpiuse_log);
-    mpiuse_log = new_log;
+    struct mpiuse_log_entry *old_log =
+        __atomic_load_n(&mpiuse_log, __ATOMIC_RELAXED);
+    memcpy(new_log, old_log, sizeof(struct mpiuse_log_entry) * old_size);
+    __atomic_store_n(&mpiuse_log, new_log, __ATOMIC_RELEASE);
+    free(old_log);
 
     /* Last action, releases waiting threads. */
-    atomic_add(&mpiuse_log_size, MPIUSE_INITLOG);
+    __atomic_store_n(&mpiuse_log_size, new_size, __ATOMIC_RELEASE);
   }
 }
 
@@ -154,29 +161,34 @@ static void mpiuse_log_reallocate(size_t ind) {
 void mpiuse_log_allocation(int type, int subtype, void *ptr, int activation,
                            size_t size, int otherrank, int tag) {
 
-  size_t ind = atomic_inc(&mpiuse_log_count);
+  size_t ind = __atomic_fetch_add(&mpiuse_log_count, 1, __ATOMIC_RELAXED);
 
-  /* If we are at the current size we need more space. */
-  if (ind == mpiuse_log_size) mpiuse_log_reallocate(ind);
-
-  /* Other threads wait for space. */
-  while (ind > mpiuse_log_size) {
-    /* Nothing to do here */
+  /* Wait for space, reallocating if we are at the current boundary. */
+  size_t log_size = __atomic_load_n(&mpiuse_log_size, __ATOMIC_ACQUIRE);
+  while (ind >= log_size) {
+    if (ind == log_size) {
+      mpiuse_log_reallocate(ind);
+    } else {
+      cpu_relax();
+    }
+    log_size = __atomic_load_n(&mpiuse_log_size, __ATOMIC_ACQUIRE);
   }
 
   /* Record the log. */
-  mpiuse_log[ind].step = engine_current_step;
-  mpiuse_log[ind].type = type;
-  mpiuse_log[ind].subtype = subtype;
-  mpiuse_log[ind].activation = activation;
-  mpiuse_log[ind].size = size;
-  mpiuse_log[ind].ptr = ptr;
-  mpiuse_log[ind].otherrank = otherrank;
-  mpiuse_log[ind].tag = tag;
-  mpiuse_log[ind].tic = getticks();
-  mpiuse_log[ind].acttic = 0;
-  mpiuse_log[ind].active = 1;
-  atomic_inc(&mpiuse_log_done);
+  struct mpiuse_log_entry *log =
+      __atomic_load_n(&mpiuse_log, __ATOMIC_RELAXED);
+  log[ind].step = engine_current_step;
+  log[ind].type = type;
+  log[ind].subtype = subtype;
+  log[ind].activation = activation;
+  log[ind].size = size;
+  log[ind].ptr = ptr;
+  log[ind].otherrank = otherrank;
+  log[ind].tag = tag;
+  log[ind].tic = getticks();
+  log[ind].acttic = 0;
+  log[ind].active = 1;
+  __atomic_fetch_add(&mpiuse_log_done, 1, __ATOMIC_RELEASE);
 }
 
 /**
@@ -190,22 +202,28 @@ void mpiuse_log_allocation(int type, int subtype, void *ptr, int activation,
 void mpiuse_log_dump(const char *filename, ticks stepticks) {
 
   /* Skip if nothing logged this step. */
-  if (mpiuse_log_count == 0) return;
+  if (__atomic_load_n(&mpiuse_log_count, __ATOMIC_ACQUIRE) == 0) return;
 
   // ticks tic = getticks();
 
   /* Create the radix tree root node. */
   struct memuse_rnode *memuse_rnode_root =
       (struct memuse_rnode *)calloc(1, sizeof(struct memuse_rnode));
+  if (memuse_rnode_root == NULL) {
+    message("Failed to allocate MPI use radix tree root, logs not dumped.");
+    return;
+  }
+  memuse_rnode_root->value = -1;
 
   /* Stop any new logs from being processed while we are dumping. */
-  size_t log_count = mpiuse_log_count;
+  size_t log_count = __atomic_load_n(&mpiuse_log_count, __ATOMIC_ACQUIRE);
 
   /* Open the output file. */
   FILE *fd;
   if ((fd = fopen(filename, "w")) == NULL) {
     message("Failed to create MPI use log file '%s', logs not dumped.",
             filename);
+    free(memuse_rnode_root);
     return;
   }
 
@@ -323,8 +341,10 @@ void mpiuse_log_dump(const char *filename, ticks stepticks) {
   fprintf(fd, "## Number of requests: %zd\n", mpiuse_actcount);
   fprintf(fd, "## Maximum request size: %.4f (MB)\n", mpiuse_max / MEGABYTE);
   fprintf(fd, "## Sum of all requests: %.4f (MB)\n", mpiuse_sum / MEGABYTE);
-  fprintf(fd, "## Mean of all requests: %.4f (MB)\n",
-          mpiuse_sum / (double)mpiuse_actcount / MEGABYTE);
+  const double mean_request =
+      (mpiuse_actcount > 0) ? (mpiuse_sum / (double)mpiuse_actcount / MEGABYTE)
+                            : 0.0;
+  fprintf(fd, "## Mean of all requests: %.4f (MB)\n", mean_request);
   fprintf(fd, "##\n");
 
   /* Now check any still active logs, these are errors all should match. */
@@ -340,10 +360,11 @@ void mpiuse_log_dump(const char *filename, ticks stepticks) {
 
   /* Finished with the rnodes. */
   memuse_rnode_cleanup(memuse_rnode_root);
+  free(memuse_rnode_root);
 
   /* Clear the log. We expect this to clear step to step, unlike memory. */
-  mpiuse_log_count = 0;
-  mpiuse_log_done = 0;
+  __atomic_store_n(&mpiuse_log_count, 0, __ATOMIC_RELEASE);
+  __atomic_store_n(&mpiuse_log_done, 0, __ATOMIC_RELEASE);
 
   /* Close the file. */
   fflush(fd);

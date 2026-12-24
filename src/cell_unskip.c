@@ -763,12 +763,15 @@ void cell_activate_hydro_sorts(struct cell *c, int sid, struct scheduler *s) {
         atomic_or(&finger->hydro.do_sort, finger->hydro.requires_sorts);
         cell_activate_hydro_sorts_up(finger, s);
       }
-      finger->hydro.sorted = 0;
+      /* Release-store so concurrent unskipping threads observe cleared sort
+       * flags on shared ancestor cells. */
+      __atomic_store_n(&finger->hydro.sorted, (uint16_t)0, __ATOMIC_RELEASE);
     }
   }
 
   /* Has this cell been sorted at all for the given sid? */
-  if (!(c->hydro.sorted & (1 << sid)) || c->nodeID != engine_rank) {
+  if (!(__atomic_load_n(&c->hydro.sorted, __ATOMIC_ACQUIRE) & (1 << sid)) ||
+      c->nodeID != engine_rank) {
     atomic_or(&c->hydro.do_sort, (1 << sid));
     cell_activate_hydro_sorts_up(c, s);
   }
@@ -842,12 +845,15 @@ void cell_activate_rt_sorts(struct cell *c, int sid, struct scheduler *s) {
         atomic_or(&finger->hydro.do_sort, finger->hydro.requires_sorts);
         cell_activate_rt_sorts_up(finger, s);
       }
-      finger->hydro.sorted = 0;
+      /* Release-store so concurrent unskipping threads observe cleared sort
+       * flags on shared ancestor cells. */
+      __atomic_store_n(&finger->hydro.sorted, (uint16_t)0, __ATOMIC_RELEASE);
     }
   }
 
   /* Has this cell been sorted at all for the given sid? */
-  if (!(c->hydro.sorted & (1 << sid)) || c->nodeID != engine_rank) {
+  if (!(__atomic_load_n(&c->hydro.sorted, __ATOMIC_ACQUIRE) & (1 << sid)) ||
+      c->nodeID != engine_rank) {
     atomic_or(&c->hydro.do_sort, (1 << sid));
     cell_activate_rt_sorts_up(c, s);
   }
@@ -916,12 +922,15 @@ void cell_activate_stars_sorts(struct cell *c, int sid, struct scheduler *s) {
         atomic_or(&finger->stars.do_sort, finger->stars.requires_sorts);
         cell_activate_stars_sorts_up(finger, s);
       }
-      finger->stars.sorted = 0;
+      /* Release-store so concurrent unskipping threads observe cleared sort
+       * flags on shared ancestor cells. */
+      __atomic_store_n(&finger->stars.sorted, (uint16_t)0, __ATOMIC_RELEASE);
     }
   }
 
   /* Has this cell been sorted at all for the given sid? */
-  if (!(c->stars.sorted & (1 << sid)) || c->nodeID != engine_rank) {
+  if (!(__atomic_load_n(&c->stars.sorted, __ATOMIC_ACQUIRE) & (1 << sid)) ||
+      c->nodeID != engine_rank) {
     atomic_or(&c->stars.do_sort, (1 << sid));
     cell_activate_stars_sorts_up(c, s);
   }
